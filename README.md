@@ -80,10 +80,10 @@ From then on the app connects by itself when you open it.
 
 Open the app → **This phone** at the bottom → **Start**. The first start unpacks the runtime first (about 9 seconds measured); after that the DSH interface appears in about 2 seconds. Enter an API key in Settings and start talking.
 
-- **Install and go**: no Termux, no terminal, no commands, no root. Node 24 and the full dependency tree of dsh `0.2.2-rc.5` ship inside the APK and unpack offline on first start; after that only model API calls need the network.
+- **Install and go**: no Termux, no terminal, no commands, no root. Node 24 and the full dependency tree of dsh `0.4.0-rc.1` ship inside the APK and unpack offline on first start; after that only model API calls need the network.
 - **No pairing**: dsh is on this phone, there is no remote end. Sessions, settings and workspaces live only on the phone and are entirely separate from what you see when connected to a machine; switching back and forth touches neither.
 - **Stays up**: while running there is a persistent notification (a foreground service), so backgrounding or locking the screen does not get the process reclaimed. If the process is killed anyway, the next launch restarts it; sessions are already on disk.
-- **Versioned with the app**: the bundled dsh upgrades with the app; currently `0.2.2-rc.5`.
+- **Versioned with the app**: the bundled dsh upgrades with the app; currently `0.4.0-rc.1`.
 - Only the `arm64` APK carries local mode; iOS forbids child processes, so the iOS build has no such entry.
 - The phone has no bash and no full coreutils, so shell-dependent tools are incomplete; chat and file read/write are unaffected.
 
@@ -187,7 +187,7 @@ A beta. Every release ships an unsigned IPA; sign it yourself with AltStore, Sid
 
 ### Can I use it with no computer at all?
 
-On Android, yes. The `arm64` APK bundles Node 24 and dsh `0.2.2-rc.5`; **This phone → Start** starts DSH on the phone itself, with no Termux, no commands and no root. That bundle is why the `arm64` APK is about 100 MB. The phone has no bash and no full coreutils, so shell-dependent tools are incomplete; chat and file read/write are unaffected.
+On Android, yes. The `arm64` APK bundles Node 24 and dsh `0.4.0-rc.1`; **This phone → Start** starts DSH on the phone itself, with no Termux, no commands and no root. That bundle is why the `arm64` APK is about 100 MB. The phone has no bash and no full coreutils, so shell-dependent tools are incomplete; chat and file read/write are unaffected.
 
 ### Can I open it as a web page (H5) or a WeChat mini program instead of installing the app?
 

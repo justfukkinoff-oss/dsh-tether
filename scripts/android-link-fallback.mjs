@@ -6,6 +6,12 @@
 //                                                      已有的旧会话第一次被读到就走这条
 //   attachment-local           publishStagedObject     附件入库
 //   attachment-local           publishImmutableAlias   给已入库的对象再起一个名字
+// 0.4.0-rc.1 又多了三处:
+//   session-persistence-sqlite archiveSession         会话归档(.jsonl.zst)发布
+//   session-persistence-sqlite link(temporary, path)   会话路由标记文件发布
+//   experimental-liveshare     publishClaim           认领记录发布(同步 linkSync,走 __tetherLinkSync)
+// exec-host-ssh 里还有一处 fs.linkSync,但它在发给远端 SSH 主机的引导脚本字符串里(remoteScript),
+// 不在手机上运行;扫描时按白名单放行,不打补丁。
 // 打运行时 tar 时把这四处调用换成 __tetherLink:先照常 link;只有 link 因文件系统/策略不许
 // 硬链接而失败(EACCES / EPERM / ENOTSUP)时,改为「src 复制一份并 fsync → 目标已存在就照
 // link 的样子抛 EEXIST → rename 到目标」。EXDEV 不在其列:跨文件系统 rename 同样失败。
@@ -50,6 +56,21 @@ export const SITES = [
     into: `await ${HELPER}(staged.path, target);`,
   },
   {
+    file: '@deepseek-ai/dsh-session-persistence-sqlite/lib/index.js',
+    find: 'await link(staging, destination);',
+    into: `await ${HELPER}(staging, destination);`,
+  },
+  {
+    file: '@deepseek-ai/dsh-session-persistence-sqlite/lib/index.js',
+    find: 'else await link(temporary, path);',
+    into: `else await ${HELPER}(temporary, path);`,
+  },
+  {
+    file: '@deepseek-ai/dsh-experimental-liveshare/lib/index.js',
+    find: 'linkSync(staged, path);',
+    into: `${HELPER}Sync(staged, path);`,
+  },
+  {
     // 迁移跑在 worker 线程里,同一份发布逻辑又被打进这个 CJS 包
     file: '@deepseek-ai/dsh-session-persistence-jsonl/lib/worker.cjs',
     find: 'await internals.fs.link(staged, currentPath);',
@@ -91,13 +112,50 @@ async function ${HELPER}(src, dst, fs) {
 		await __tetherFsp.rm(copy, { force: true });
 	}
 }
+function ${HELPER}Sync(src, dst) {
+	try {
+		return __tetherFsSync.linkSync(src, dst);
+	} catch (error) {
+		if (!["EACCES", "EPERM", "ENOTSUP"].includes(error?.code)) throw error;
+	}
+	const copy = src + "." + __tetherRandomBytes(6).toString("hex") + ".tmp";
+	try {
+		const { mode } = __tetherFsSync.statSync(src);
+		const fd = __tetherFsSync.openSync(copy, "wx", mode & 511);
+		try {
+			__tetherFsSync.writeFileSync(fd, __tetherFsSync.readFileSync(src));
+			__tetherFsSync.fsyncSync(fd);
+		} finally {
+			__tetherFsSync.closeSync(fd);
+		}
+		let exists = true;
+		try {
+			__tetherFsSync.lstatSync(dst);
+		} catch (error) {
+			if (error?.code === "ENOENT") exists = false;
+			else throw error;
+		}
+		if (exists) throw Object.assign(new Error("EEXIST: file already exists, link '" + src + "' -> '" + dst + "'"), {
+			errno: -17,
+			code: "EEXIST",
+			syscall: "link",
+			path: src,
+			dest: dst
+		});
+		__tetherFsSync.renameSync(copy, dst);
+	} finally {
+		__tetherFsSync.rmSync(copy, { force: true });
+	}
+}
 `
 
 const PRELUDES = {
   esm: `import * as __tetherFsp from "node:fs/promises";
+import * as __tetherFsSync from "node:fs";
 import { randomBytes as __tetherRandomBytes } from "node:crypto";
 ${HELPER_BODY}`,
   cjs: `const __tetherFsp = require("node:fs/promises");
+const __tetherFsSync = require("node:fs");
 const { randomBytes: __tetherRandomBytes } = require("node:crypto");
 ${HELPER_BODY}`,
 }
@@ -112,6 +170,11 @@ const FS_MEMBER_CALL = /\bfs\.(?:link|linkSync)\(/
 // 和它的定义 `async link(record, visited) {`),那个文件只从 node:fs/promises 取了 readFile。
 // 经 this 调的、以及方法定义本身,都不是 fs 的硬链接
 const OWN_METHOD = /\bthis\.(?:link|linkSync)\(|^\s*(?:async\s+)?(?:link|linkSync)\([^)]*\)\s*\{/
+// exec-host-ssh 里这处 linkSync 在 remoteScript 字符串里:整段脚本发给远端 SSH 主机执行,
+// 不在手机上跑,Android 的 sepolicy 管不到它。处数写死,多一处就让构建失败。
+const ALLOWED = {
+  'dsh-exec-host-ssh/lib/index.js': 1,
+}
 
 /**
  * 树里每一个 node_modules 目录(含自己)。npm 的提升不是契约:上游发了 0.1.5-rc.3 之后,
@@ -183,9 +246,14 @@ export function patchHardLinks(nodeModules) {
     if (!text.includes(FS_MODULE) && !FS_MEMBER_CALL.test(text)) return
     const own = Object.values(PRELUDES).find((v) => text.startsWith(v))
     const skip = own ? own.split('\n').length - 1 : 0
+    const hits = []
     text.split('\n').slice(skip).forEach((line, i) => {
-      if (LINK_CALL.test(line) && !OWN_METHOD.test(line)) left.push(`${p}:${skip + i + 1}: ${line.trim()}`)
+      if (LINK_CALL.test(line) && !OWN_METHOD.test(line)) hits.push(`${p}:${skip + i + 1}: ${line.trim()}`)
     })
+    if (hits.length === 0) return
+    const known = Object.keys(ALLOWED).find((a) => p.replace(/\\/g, '/').endsWith(a))
+    if (known === undefined) left.push(...hits)
+    else if (hits.length !== ALLOWED[known]) left.push(`${p}: 硬链接调用期望 ${ALLOWED[known]} 处,实得 ${hits.length} 处(dsh 版本变了?)`)
   })
   if (left.length) throw new Error(`还有未处理的硬链接调用,Android 上会 EACCES:\n${left.join('\n')}`)
 }

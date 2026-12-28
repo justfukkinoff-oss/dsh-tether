@@ -18,7 +18,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, basename } from 'node:path'
 import { platform, tmpdir } from 'node:os'
-import { patchHardLinks } from './android-link-fallback.mjs'
+import { patchHardLinks, findCopies } from './android-link-fallback.mjs'
 import { patchFlock } from './android-flock-shim.mjs'
 import { patchDirSync } from './android-dirsync-fallback.mjs'
 import { patchRequireBuiltin } from './android-require-builtin-fallback.mjs'
@@ -177,20 +177,47 @@ function assertSingleZod(nodeModules) {
 /** 去掉不会在 android-arm64 上用到的东西:别的平台的预编译、源码映射、类型声明 */
 /** 不打进安装包、由 App 按需下载的那个包 */
 const OFFICE_ENGINE = '@deepseek-ai/libreoffice-kit-wasm'
+/** 装机时解析引擎的上游包:0.4.0 起由它决定 wasm 引擎用哪个版本 */
+const OFFICE_KIT = '@deepseek-ai/libreoffice-kit'
 
 /**
- * 清单里 office 那一项:App 下载 Office 引擎要的全部信息。版本和校验值取自这次 npm install 的锁文件
- * (装进依赖树的就是这一份),所以手机上下到的和打包时看到的是同一个包。
- * 地址给两个:npmmirror 在前(国内快),npm 官方在后;内容对不对只认 sha512。
- * 在 prune 之前调:那时包还在树里,解开后的大小直接量。
+ * dsh 0.4.0 的 libreoffice-kit 0.2.5 只在 optionalDependencies 里列了各桌面平台的原生引擎,
+ * Android 上它在运行时退到 WASM 引擎 @deepseek-ai/libreoffice-kit-wasm,版本写在已装
+ * libreoffice-kit 的 ENGINE_VERSIONS.wasm 里。这里从装好的包里读出精确版本,否则 App 下到的
+ * 引擎会被 libreoffice-kit 的 readEngine 判为版本不符。
  */
-async function officeComponent(bundle, nodeModules) {
-  const lock = JSON.parse(readFileSync(join(bundle, 'node_modules', '.package-lock.json'), 'utf8'))
-  const entry = lock.packages?.[`node_modules/${OFFICE_ENGINE}`]
-  if (!entry?.version || !entry?.integrity?.startsWith('sha512-') || !entry?.resolved) throw new Error(`锁文件里没有 ${OFFICE_ENGINE} 的版本、sha512 或地址,dsh 的依赖变了?`)
-  const file = `${OFFICE_ENGINE.split('/')[1]}-${entry.version}.tgz`
+function officeEngineVersion(nodeModules) {
+  const copies = findCopies(nodeModules, `${OFFICE_KIT}/lib/index.js`)
+  if (copies.length === 0) throw new Error(`${OFFICE_KIT}: 树里找不到,dsh 的依赖变了?`)
+  const versions = new Set(copies.map((path) => {
+    const block = /const ENGINE_VERSIONS = Object\.freeze\(\{([\s\S]*?)\}\);/.exec(readFileSync(path, 'utf8'))
+    const wasm = block && /\bwasm:\s*"([^"]+)"/.exec(block[1])
+    if (!wasm) throw new Error(`${path}: 读不到 ENGINE_VERSIONS.wasm,dsh 的依赖变了?`)
+    return wasm[1]
+  }))
+  if (versions.size !== 1) throw new Error(`${OFFICE_KIT}: 树里有多个 ENGINE_VERSIONS.wasm(${[...versions].join(', ')}),dsh 的依赖变了?`)
+  return [...versions][0]
+}
+
+/**
+ * 清单里 office 那一项:App 下载 Office 引擎要的全部信息。版本取自已装 libreoffice-kit 的
+ * ENGINE_VERSIONS.wasm,校验值、包名与解开后的大小取自 npm 官方源上这个版本的元数据。
+ * 地址给两个:npmmirror 在前(国内快),npm 官方在后;内容对不对只认 sha512。
+ */
+async function officeComponent(nodeModules) {
+  const version = officeEngineVersion(nodeModules)
+  const file = `${OFFICE_ENGINE.split('/')[1]}-${version}.tgz`
   const official = `https://registry.npmjs.org/${OFFICE_ENGINE}/-/${file}`
-  if (entry.resolved !== official) throw new Error(`${OFFICE_ENGINE} 不是从 npm 官方源解析的:${entry.resolved}`)
+  const metaUrl = `https://registry.npmjs.org/${OFFICE_ENGINE}/${version}`
+  const metaResponse = await fetch(metaUrl, { headers: { Accept: 'application/json' } })
+  if (!metaResponse.ok) throw new Error(`${metaUrl}: HTTP ${metaResponse.status}`)
+  const meta = await metaResponse.json()
+  if (meta?.name !== OFFICE_ENGINE || meta?.version !== version) throw new Error(`${metaUrl}: 返回的包名或版本不对,dsh 的依赖变了?`)
+  if (meta?.dist?.tarball !== official) throw new Error(`${OFFICE_ENGINE}@${version} 的下载地址不是 npm 官方源:${meta?.dist?.tarball}`)
+  const integrity = meta?.dist?.integrity
+  if (typeof integrity !== 'string' || !integrity.startsWith('sha512-')) throw new Error(`${metaUrl}: 没有 sha512 校验值`)
+  const unpacked = meta?.dist?.unpackedSize
+  if (!Number.isSafeInteger(unpacked) || unpacked <= 0) throw new Error(`${metaUrl}: 取不到解开后的大小`)
   // npm 官方源的 HEAD 不带 content-length;要一个字节,从 content-range(bytes 0-0/总长)里读总长
   const probe = await fetch(official, { headers: { Range: 'bytes=0-0' } })
   const bytes = Number((probe.headers.get('content-range') || '').split('/')[1])
@@ -198,10 +225,10 @@ async function officeComponent(bundle, nodeModules) {
   if (!(bytes > 0)) throw new Error(`${official}: HTTP ${probe.status},取不到大小`)
   return {
     name: OFFICE_ENGINE,
-    version: entry.version,
-    sha512: Buffer.from(entry.integrity.slice('sha512-'.length), 'base64').toString('hex'),
+    version,
+    sha512: Buffer.from(integrity.slice('sha512-'.length), 'base64').toString('hex'),
     bytes,
-    unpacked: dirSize(join(nodeModules, ...OFFICE_ENGINE.split('/'))),
+    unpacked,
     urls: [`https://registry.npmmirror.com/${OFFICE_ENGINE}/-/${file}`, official],
   }
 }
@@ -214,9 +241,9 @@ function prune(nodeModules) {
   }
   // 0.2.2 起带的 Office 文档转换引擎(LibreOffice 的 wasm 构建,146 MB,其中 dsoffice.wasm 一个文件 128 MB),
   // 留着的话运行时 tar 从 225 MB 涨到 411 MB。不打进安装包,改成 App 里按需下载:要不要它由用的人定
-  // (清单里的 office 一项就是给 App 下载用的,见 officeComponent)。office-kit 用到时才去解析这个包,
-  // 解析不到按「引擎没装」处理(dsh-office-kit 的 createEnginePackageResolver:MODULE_NOT_FOUND 原样抛给上层)。
-  // 要删就整个目录删:目录还在而 package.json 解析不到会被判成「安装不完整」直接报错
+  // (清单里的 office 一项就是给 App 下载用的,见 officeComponent)。0.4.0-rc.1 起 libreoffice-kit 不再装它,
+  // 这里照旧删掉,免得哪天又被装回树里。要删就整个目录删:目录还在而 package.json 解析不到会被判成
+  // 「安装不完整」直接报错。
   rmAll(join(nodeModules, ...OFFICE_ENGINE.split('/')))
   const walk = (dir) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -344,7 +371,7 @@ async function assemble() {
   // 取 Node 内部模块的原生件也没有 android 构建,而 0.2 的 app-boot 直奔它、不带回退,
   // 见 android-require-builtin-fallback.mjs
   patchRequireBuiltin(join(stage, 'app', 'node_modules'))
-  const office = await officeComponent(bundle, join(stage, 'app', 'node_modules'))
+  const office = await officeComponent(join(stage, 'app', 'node_modules'))
   prune(join(stage, 'app', 'node_modules'))
   // 裁剪不该碰到它,但打进 tar 之前再确认一次:这一份没了手机上就发不出消息
   assertKoffi(join(stage, 'app', 'node_modules'))
