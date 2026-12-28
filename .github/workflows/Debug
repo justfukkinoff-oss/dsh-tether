@@ -1,0 +1,47 @@
+name: android-debug-arm64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apk-debug-arm64:
+    name: android debug apk (arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android NDK
+        run: |
+          sdkmanager --install "ndk;27.0.12077973"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+      - name: Install app dependencies
+        run: pnpm install
+        working-directory: app
+      - name: Build arm64 debug APK
+        run: pnpm exec tauri android build --debug --apk --split-per-abi --target aarch64
+        working-directory: app
+      - name: Show built APKs
+        run: find app/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -ls
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-tether-arm64-debug-apk
+          path: app/src-tauri/gen/android/app/build/outputs/apk/**/debug/*.apk
+          if-no-files-found: error
