@@ -86,10 +86,13 @@ const DIR_OPEN = /\bopen\(\s*[\w$.]+\s*,\s*(?:constants\.O_RDONLY|["']r["'])\s*\
 //   session-persistence  syncDirectory   dirname(currentPath),会话目录(会话格式迁移时发布新代)
 //   session-persistence  syncDirPosix    dirname(this.root) / this.root / project,最高到 DSH_HOME
 //   storage-json         fsyncDirectory  dirname(<storages 下的那个文件>)
+//   session-persistence-sqlite  archiveSession / ensureDirectory / syncDirectory(0.4.0-rc.1 新增)
+//                        archiveDirectory、dirname(this.path) 等,调用方传的都是 DSH_HOME 内的路径
 // 处数写死:新增一处就让构建失败,好让人去判断它的调用方会不会走出沙箱。
 const ALLOWED = {
   'dsh-session-persistence-jsonl/lib/index.js': 2,
   'dsh-session-persistence-jsonl/lib/worker.cjs': 1,
+  'dsh-session-persistence-sqlite/lib/index.js': 3,
   'dsh-storage-json/lib/index.js': 1,
 }
 
