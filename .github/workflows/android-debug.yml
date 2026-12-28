@@ -5,7 +5,7 @@ on:
 
 jobs:
   apk-debug-arm64:
-    name: android debug apk (arm64)
+    name: android debug apk (arm64 + local runtime)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -35,6 +35,12 @@ jobs:
       - name: Install app dependencies
         run: pnpm install
         working-directory: app
+      - uses: actions/cache@v4
+        with:
+          path: app/src-tauri/android-runtime/cache
+          key: android-runtime-${{ hashFiles('package.json') }}
+      - name: Build bundled Android local runtime (arm64)
+        run: node scripts/build-android-runtime.mjs
       - name: Build arm64 debug APK
         run: pnpm exec tauri android build --debug --apk --split-per-abi --target aarch64
         working-directory: app
@@ -45,3 +51,4 @@ jobs:
           name: dsh-tether-arm64-debug-apk
           path: app/src-tauri/gen/android/app/build/outputs/apk/**/debug/*.apk
           if-no-files-found: error
+concurrency: 
