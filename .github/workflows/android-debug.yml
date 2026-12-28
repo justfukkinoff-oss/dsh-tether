@@ -51,4 +51,3 @@ jobs:
           name: dsh-tether-arm64-debug-apk
           path: app/src-tauri/gen/android/app/build/outputs/apk/**/debug/*.apk
           if-no-files-found: error
-concurrency: 
