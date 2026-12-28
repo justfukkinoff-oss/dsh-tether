@@ -82,9 +82,17 @@ class DshLocalPlugin(private val activity: Activity) : Plugin(activity) {
     val content = activity.window.decorView.findViewById<View>(android.R.id.content)
     val target = content ?: activity.window.decorView
     ViewCompat.setOnApplyWindowInsetsListener(target) { v, insets ->
+      val safeArea = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
       val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-      v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, ime.bottom)
-      insets
+      v.setPadding(
+        safeArea.left,
+        safeArea.top,
+        safeArea.right,
+        maxOf(safeArea.bottom, ime.bottom)
+      )
+      WindowInsetsCompat.CONSUMED
     }
     ViewCompat.requestApplyInsets(target)
   }
