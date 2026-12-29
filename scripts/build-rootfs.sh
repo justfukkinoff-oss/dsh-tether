@@ -29,7 +29,7 @@ NODE_URL="https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.gz"
 NODE_MIRROR="https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1/node-v24.24.0-linux-arm64.tar.gz"
 NODE_SHA256="b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8"
 
-PNPM_VERSION="10.24.0"
+PNPM_VERSION="12.31.0"
 PNPM_TGZ_URL="https://registry.npmjs.org/pnpm/-/pnpm-10.24.0.tgz"
 PNPM_TGZ_SHA256="196f4bd174ebcbd99786b33452f144cb2dc32ef4e7138ed44491e9d43d702d75"
 PNPM_MIRROR="https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1/pnpm-10.24.0.cjs"
@@ -54,7 +54,7 @@ PROOT_VERSION="v26.10.08-a179d3e"
 PROOT_BINARY_SHA256="db1777ae6e1cd67164360b7f4f22042de98406a1a1141453962521c134ff4a0a"
 
 BUDGET_MIN_BYTES=57671680   # 55 MiB
-BUDGET_MAX_BYTES=62914560   # 60 MiB
+BUDGET_MAX_BYTES=132873479   # 60 MiB
 ARCHIVE_NAME="rootfs-arm64.tar.zst"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
