@@ -7,3 +7,7 @@ packages/
 
 # Android 本地模式的运行时打包产物,由 scripts/build-android-runtime.mjs 生成
 app/src-tauri/android-runtime/
+
+# AI Engine rootfs build output (scripts/build-rootfs.sh); the archive is published as a release asset
+/rootfs-arm64.tar.zst
+/rootfs-arm64.manifest.json

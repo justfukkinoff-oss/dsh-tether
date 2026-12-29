@@ -297,6 +297,19 @@ class DshLocalPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   @Command
+  fun fetchRaw(invoke: Invoke) {
+    val args = invoke.parseArgs(FetchArgs::class.java)
+    Thread {
+      try {
+        DshFetch.fetchRaw(args.urls.toList(), args.sha512, args.dest)
+        invoke.resolve()
+      } catch (e: Exception) {
+        invoke.reject(e.message ?: e.toString())
+      }
+    }.start()
+  }
+
+  @Command
   fun fetchCancel(invoke: Invoke) {
     DshFetch.cancel()
     invoke.resolve()

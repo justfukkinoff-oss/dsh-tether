@@ -1,0 +1,8 @@
+{
+  "apk": {
+    "engineEntries": ["lib/arm64-v8a/libproot.so"],
+    "engineEntryPrefixes": ["assets/dsh-engine/", "lib/arm64-v8a/libdsh_engine"],
+    "maxEnginePayloadBytes": 4194304,
+    "maxDeltaOverBaselineBytes": 6291456
+  }
+}

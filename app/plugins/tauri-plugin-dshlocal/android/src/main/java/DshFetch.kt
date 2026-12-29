@@ -61,6 +61,70 @@ object DshFetch {
     throw IllegalStateException(errors.joinToString("; "))
   }
 
+  /**
+   * 下载原始压缩包(不解压,用于 rootfs-arm64.tar.zst):依次试 [urls],校验 [sha512],
+   * 先写 dest.part,校验通过才改名。与 [fetch] 共用取消与进度。
+   */
+  fun fetchRaw(urls: List<String>, sha512: String, dest: String) {
+    cancelled = false
+    val out = File(dest)
+    val part = File("$dest.part")
+    out.parentFile?.mkdirs()
+    out.delete()
+    val errors = mutableListOf<String>()
+    for (url in urls) {
+      try {
+        val got = fetchRawTo(url, part)
+        if (!got.equals(sha512, ignoreCase = true)) throw IllegalStateException("checksum mismatch")
+        if (!part.renameTo(out)) throw IllegalStateException("cannot rename ${part.name}")
+        return
+      } catch (e: Cancelled) {
+        part.delete()
+        throw e
+      } catch (e: Exception) {
+        errors += "${URL(url).host}: ${e.message}"
+        part.delete()
+      }
+    }
+    throw IllegalStateException(errors.joinToString("; "))
+  }
+
+  /** 下载一个来源的原始字节到 [file],返回原始字节的 SHA-512(十六进制) */
+  private fun fetchRawTo(url: String, file: File): String {
+    downloaded = 0
+    total = 0
+    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+      instanceFollowRedirects = true
+      connectTimeout = 15_000
+      readTimeout = 30_000
+      setRequestProperty("User-Agent", UA)
+      setRequestProperty("Accept-Encoding", "identity")
+    }
+    try {
+      val code = conn.responseCode
+      if (code !in 200..299) throw IllegalStateException("HTTP $code")
+      total = conn.contentLengthLong.coerceAtLeast(0)
+      val digest = MessageDigest.getInstance("SHA-512")
+      conn.inputStream.use { input ->
+        file.outputStream().use { out ->
+          val buf = ByteArray(64 * 1024)
+          while (true) {
+            if (cancelled) throw Cancelled()
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            digest.update(buf, 0, n)
+            downloaded += n
+          }
+        }
+      }
+      if (total > 0 && downloaded != total) throw IllegalStateException("incomplete: $downloaded / $total bytes")
+      return digest.digest().joinToString("") { "%02x".format(it) }
+    } finally {
+      conn.disconnect()
+    }
+  }
+
   /** 下一个来源,返回压缩包的 SHA-512(十六进制) */
   private fun fetchTo(url: String, file: File): String {
     downloaded = 0

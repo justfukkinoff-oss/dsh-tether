@@ -193,6 +193,10 @@ impl<R: Runtime> DshLocal<R> {
         self.0.run_mobile_plugin::<()>("fetchArchive", FetchArgs { urls, sha512, dest }).map_err(Into::into)
     }
 
+    pub fn fetch_raw(&self, urls: &[String], sha512: &str, dest: &str) -> tauri::Result<()> {
+        self.0.run_mobile_plugin::<()>("fetchRaw", FetchArgs { urls, sha512, dest }).map_err(Into::into)
+    }
+
     pub fn fetch_progress(&self) -> tauri::Result<UpdateProgress> {
         self.0.run_mobile_plugin::<UpdateProgress>("fetchProgress", ()).map_err(Into::into)
     }
@@ -402,6 +406,19 @@ pub fn fetch_archive<R: Runtime>(app: &tauri::AppHandle<R>, urls: &[String], sha
     #[cfg(target_os = "android")]
     {
         return app.state::<DshLocal<R>>().fetch_archive(urls, sha512, dest);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, urls, sha512, dest);
+        android_only()
+    }
+}
+
+/// 下载一个原始压缩包(.tar.zst,不解压)并校验 SHA-512,用于 AI Engine 的 rootfs。
+pub fn fetch_raw<R: Runtime>(app: &tauri::AppHandle<R>, urls: &[String], sha512: &str, dest: &str) -> tauri::Result<()> {
+    #[cfg(target_os = "android")]
+    {
+        return app.state::<DshLocal<R>>().fetch_raw(urls, sha512, dest);
     }
     #[cfg(not(target_os = "android"))]
     {

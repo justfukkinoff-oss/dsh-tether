@@ -2,8 +2,43 @@ name: android-debug-arm64
 
 on:
   workflow_dispatch:
+    inputs:
+      device_smoke:
+        description: 'Run the Phase 0 spike and Phase 3 smoke tests on a self-hosted Android device runner'
+        type: boolean
+        default: false
 
 jobs:
+  rootfs-build:
+    name: rootfs arm64 build + size budget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Install zstd
+        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: Verify committed pins (libproot.so, fixture, build-rootfs.sh parity)
+        run: node scripts/verify-pins.mjs
+      - name: Verify upstream component checksums
+        run: node scripts/verify-pins.mjs --fetch
+      - name: Build lean rootfs (fails on unpinned drift or size budget breach)
+        run: bash scripts/build-rootfs.sh
+      - name: Rootfs size budget (explicit failure outside 55-60 MiB)
+        run: node scripts/check-apk-budget.mjs --rootfs rootfs-arm64.tar.zst
+      - name: Verify built archive against manifest + lock pins
+        run: node scripts/verify-pins.mjs --rootfs rootfs-arm64.tar.zst --manifest rootfs-arm64.manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rootfs-arm64
+          path: |
+            rootfs-arm64.tar.zst
+            rootfs-arm64.manifest.json
+          if-no-files-found: error
+
   apk-debug-arm64:
     name: android debug apk (arm64 + local runtime)
     runs-on: ubuntu-latest
@@ -46,8 +81,49 @@ jobs:
         working-directory: app
       - name: Show built APKs
         run: find app/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -ls
+      - name: APK engine payload budget (explicit failure; libproot.so must be in the APK)
+        run: |
+          APK=$(find app/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | sort | head -n 1)
+          test -n "$APK"
+          node scripts/check-apk-budget.mjs --apk "$APK"
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-tether-arm64-debug-apk
           path: app/src-tauri/gen/android/app/build/outputs/apk/**/debug/*.apk
           if-no-files-found: error
+
+  device-smoke:
+    name: phase 0 spike + phase 3 smoke (self-hosted Android device)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.device_smoke }}
+    needs: [rootfs-build, apk-debug-arm64]
+    runs-on: [self-hosted, android]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: dsh-tether-arm64-debug-apk
+          path: dist
+      - name: Install debug APK on the attached arm64 device
+        run: |
+          APK=$(find dist -name '*.apk' | sort | head -n 1)
+          test -n "$APK"
+          adb install -r "$APK"
+          adb shell am start -n cc.zexa.dshtether.dev/cc.zexa.dshtether.MainActivity
+          sleep 8
+      - name: Phase 0 spike gate (exec libproot.so from nativeLibraryDir, sh -c 'echo ok', latency)
+        run: node scripts/android-device.mjs spike
+      - name: Unpack AI Engine (requires the rootfs archive to be pinned in scripts/rootfs.lock.json and published)
+        run: node scripts/android-device.mjs bootstrap
+      - name: Phase 3 smoke tests (rootfs boot, node, pnpm, esbuild, python ssl, pip, pure-JS skill, native retry)
+        run: node scripts/android-device.mjs smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-results
+          path: |
+            docs/phase0-results.json
+            docs/smoke-results.json
+          if-no-files-found: warn

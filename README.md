@@ -89,6 +89,17 @@ Open the app → **This phone** at the bottom → **Start**. The first start unp
 
 The Termux route still works if you prefer it: install dsh and this plugin inside Termux (it picks the `android-arm64` sidecar package automatically), then pair to it in remote mode — the phone is just another "machine". There is no guided setup for that path; it simply keeps working.
 
+## AI Engine runtime (proot Debian, arm64)
+
+Alongside local mode, the arm64 app carries an **AI Engine**: a proot-launched Debian `bookworm-slim` environment that runs dsh with glibc, Python wheels, git and native builds. It is built and pinned separately from the APK to keep the download small.
+
+- **What ships in the APK**: only `libproot.so` (exec'd from the app's native library directory, never from app data) and the small installer. The rootfs archive is downloaded once and checked against a pinned SHA-512 before it is unpacked; a mismatch fails closed.
+- **Rootfs**: built reproducibly by `scripts/build-rootfs.sh` (Docker `linux/arm64`, Node 24, pnpm 10 via standalone `pnpm.cjs`, dsh `0.4.0-rc.1`, esbuild, Astral `uv`; Python 3.12 is fetched lazily on first use via a shim; npm/npx/corepack, docs and locales are stripped; size budget 55-60 MiB compressed, build fails outside it). Pins and checksums live in `scripts/rootfs.lock.json`; `scripts/verify-pins.mjs` checks them offline and with `--fetch`, and `scripts/mirror-artifacts.sh` mirrors the artifacts as GitHub release assets.
+- **Self-healing skills**: installing a skill that needs a compiler detects the native-build failure, installs `build-essential` once and retries once. Users only ever see plain-English status and three plain-English errors; raw output goes to an internal diagnostic log behind Troubleshooting → Copy Diagnostic Log.
+- **Zero-jargon welcome**: first launch shows a 3-step welcome (unpacking → optional Web Search starter card → Open Assistant), then a calm home card with a green dot, "Add New Skills" and a Troubleshooting drawer. `scripts/check-ui-words.mjs` rejects technical vocabulary in the visible wording.
+- **Status (be accurate)**: the Phase 0 on-device gate has **not** been run yet (see [docs/phase0-gate-report.md](docs/phase0-gate-report.md)) and the rootfs archive is not pinned yet (`scripts/rootfs.lock.json` has `status: "pending-build"`, so the app fails closed with a friendly message until `node scripts/pin-rootfs.mjs rootfs-arm64.manifest.json` updates the lock and the archive is uploaded).
+- **Commands**: build the rootfs with `bash scripts/build-rootfs.sh`; on an attached arm64 device with a debug build run `node scripts/android-device.mjs spike` (Phase 0), `node scripts/android-device.mjs bootstrap`, then `node scripts/android-device.mjs smoke` (Phase 3: rootfs boot, `sh -c 'echo ok'`, `node -v`, `pnpm --version`, `esbuild --version`, Python `ssl`, a pure-Python pip install, a pure-JS skill install and a simulated native-build retry). CI runs the rootfs build, both size budgets and these device tests when `device_smoke` is enabled on a self-hosted Android runner.
+
 ## Features
 
 <table>

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(target_os = "android")]
 mod local;
+mod plugin_installer;
 #[cfg(target_os = "android")]
 mod system_dns;
 
@@ -1007,7 +1008,16 @@ pub fn run() {
             update_download,
             update_progress,
             update_cancel,
-            update_install
+            update_install,
+            plugin_installer::engine_status,
+            plugin_installer::engine_bootstrap,
+            plugin_installer::engine_repair,
+            plugin_installer::engine_start,
+            plugin_installer::engine_stop,
+            plugin_installer::install_skill,
+            plugin_installer::diagnostic_log,
+            plugin_installer::engine_smoke,
+            plugin_installer::spike_phase0
         ])
         .setup(|app| {
             // 窗口改在这里建(配置里 create: false):启动脚本只能在建窗口时挂,
