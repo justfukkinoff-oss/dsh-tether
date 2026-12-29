@@ -24,6 +24,8 @@ jobs:
       # tether-core 的测试断言私密文件的 POSIX 权限位;那段代码在 Windows 上
       # 不编译,只有在 Linux runner 上跑过才算验证。
       - run: cargo test -p tether-core
+      # AI Engine 安装器的单元测试:错误翻译、构建失败模式、锁文件校验、zstd 固件解包
+      - run: cargo test -p dsh-tether-app --lib plugin_installer::
       - uses: actions/setup-node@v5
         with: { node-version: '22' }
       - name: 插件与前端语法自检
@@ -31,5 +33,18 @@ jobs:
           node --check index.js
           node --check lib/client.js
           node --check app/ui/main.js
+          node --check app/ui/engine.js
           node --check scripts/pack-host.mjs
           node --check scripts/changelog-section.mjs
+          node --check scripts/android-device.mjs
+          node --check scripts/verify-pins.mjs
+          node --check scripts/pin-rootfs.mjs
+          node --check scripts/check-apk-budget.mjs
+          node --check scripts/check-ui-words.mjs
+          node --check scripts/spike/make-fixture.mjs
+          bash -n scripts/build-rootfs.sh
+          bash -n scripts/mirror-artifacts.sh
+      - name: 固定版本与校验和自检
+        run: node scripts/verify-pins.mjs
+      - name: AI Engine 界面用词自检(不出现技术词)
+        run: node scripts/check-ui-words.mjs

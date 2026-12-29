@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>DSH Tether</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="engine.css" />
 </head>
 <body>
   <!-- 线条图标 -->
@@ -456,7 +457,141 @@
     </div>
   </div>
 
+  <!-- ai-layer:start (zero-jargon AI Engine experience; scripts and styles live in engine.js / engine.css) -->
+  <section class="ai-onboard" id="ai-onboard" hidden aria-label="Welcome">
+    <div class="ai-onboard-inner">
+      <div class="ai-brand">
+        <div class="ai-logo"><svg class="ico"><use href="#i-phone"/></svg></div>
+        <span class="ai-brand-name">DSH Tether</span>
+      </div>
+
+      <div class="ai-step" data-step="1">
+        <h1 class="ai-h1">Unpacking your AI Engine on your phone...</h1>
+        <p class="ai-sub">No account needed.</p>
+        <div class="ai-progress" id="ai-unpack-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="ai-unpack-bar"></i></div>
+        <p class="ai-progress-label" id="ai-unpack-label" aria-live="polite">Getting things ready...</p>
+        <button class="ai-btn ai-btn-green ai-btn-big ai-hidden" id="ai-unpack-next" type="button">Continue</button>
+      </div>
+
+      <div class="ai-step ai-hidden" data-step="2">
+        <h1 class="ai-h1">Add Web Search &amp; Browsing?</h1>
+        <p class="ai-sub">Lets your AI look up live info on the web (Recommended)</p>
+        <div class="ai-card ai-skill-card">
+          <div class="ai-card-icon"><svg class="ico"><use href="#i-gear"/></svg></div>
+          <div class="ai-card-body">
+            <div class="ai-card-title">Web Search &amp; Browsing</div>
+            <div class="ai-card-sub">Live answers from the web, added in one tap.</div>
+          </div>
+        </div>
+        <div class="ai-actions">
+          <button class="ai-btn ai-btn-green" id="ai-add-web" type="button">Add Web Search</button>
+          <button class="ai-btn ai-btn-ghost" id="ai-skip-web" type="button">Skip for Now</button>
+        </div>
+      </div>
+
+      <div class="ai-step ai-hidden" data-step="3">
+        <h1 class="ai-h1">Your AI is ready.</h1>
+        <p class="ai-sub">Start with one of these, or ask anything once you are in.</p>
+        <div class="ai-prompts">
+          <button class="ai-prompt" type="button" data-prompt="Summarize a document">Summarize a document</button>
+          <button class="ai-prompt" type="button" data-prompt="Help me write an email">Help me write an email</button>
+          <button class="ai-prompt" type="button" data-prompt="Explain something simply">Explain something simply</button>
+        </div>
+        <button class="ai-btn ai-btn-green ai-btn-big" id="ai-open-assistant" type="button">Open Assistant</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="ai-home" id="ai-home" hidden aria-label="Your AI">
+    <div class="ai-home-inner">
+      <div class="ai-brand">
+        <div class="ai-logo"><svg class="ico"><use href="#i-phone"/></svg></div>
+        <span class="ai-brand-name">DSH Tether</span>
+      </div>
+      <div class="ai-status-card">
+        <div class="ai-status-line">
+          <span class="ai-dot busy" id="ai-dot" role="img" aria-label="Getting your AI ready"></span>
+          <span class="ai-status-text" id="ai-status-text">Your AI is Ready</span>
+        </div>
+        <p class="ai-status-hint" id="ai-status-hint">Ask anything, anytime. Everything stays on your phone.</p>
+        <button class="ai-btn ai-btn-green ai-btn-block" id="ai-open-assistant-2" type="button">Open Assistant</button>
+        <button class="ai-btn ai-btn-primary ai-btn-block" id="ai-add-skills" type="button">Add New Skills</button>
+      </div>
+      <details class="ai-trouble">
+        <summary>Troubleshooting</summary>
+        <div class="ai-trouble-actions">
+          <button class="ai-btn ai-btn-ghost" id="ai-repair" type="button">Repair Engine</button>
+          <button class="ai-btn ai-btn-ghost" id="ai-copy-log" type="button">Copy Diagnostic Log</button>
+        </div>
+      </details>
+      <button class="ai-link" id="ai-more" type="button">Computers &amp; Settings</button>
+    </div>
+  </section>
+
+  <section class="ai-chat" id="ai-chat" hidden aria-label="Assistant">
+    <header class="ai-chat-bar">
+      <button class="s-btn" id="ai-chat-back" type="button" aria-label="Back"><svg class="ico"><use href="#i-back"/></svg></button>
+      <div class="ai-chat-title">
+        <div class="ai-chat-name">Assistant</div>
+        <div class="ai-chat-state" id="ai-chat-state" aria-live="polite">Ready to Chat</div>
+      </div>
+    </header>
+    <div class="ai-chat-body">
+      <div class="ai-chat-start" id="ai-chat-start">
+        <h1 class="ai-h1">Ready to Chat</h1>
+        <p class="ai-sub">Pick a starter, or open the chat and type anything.</p>
+        <p class="ai-chat-prompt" id="ai-chat-prompt" hidden></p>
+        <div class="ai-prompts">
+          <button class="ai-prompt" type="button" data-prompt="Summarize a document">Summarize a document</button>
+          <button class="ai-prompt" type="button" data-prompt="Help me write an email">Help me write an email</button>
+          <button class="ai-prompt" type="button" data-prompt="Explain something simply">Explain something simply</button>
+        </div>
+        <button class="ai-btn ai-btn-green ai-btn-big" id="ai-chat-retry" type="button" hidden>Try Again</button>
+      </div>
+      <iframe id="ai-frame" title="Assistant" hidden></iframe>
+    </div>
+  </section>
+
+  <div class="ai-modal-mask" id="ai-modal" hidden>
+    <div class="ai-modal" id="ai-modal-card" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title" data-state="progress">
+      <div class="ai-modal-badge" id="ai-modal-badge"><svg class="ico"><use href="#i-gear"/></svg></div>
+      <div class="ai-modal-phase" id="ai-modal-phase">Getting ready</div>
+      <h2 class="ai-modal-title" id="ai-modal-title"></h2>
+      <p class="ai-modal-sub" id="ai-modal-sub"></p>
+      <div class="ai-progress" id="ai-modal-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="ai-modal-bar"></i></div>
+      <p class="ai-modal-note" id="ai-modal-note" hidden></p>
+      <button class="ai-btn ai-btn-green" id="ai-modal-retry" type="button" hidden>Try Again</button>
+      <button class="ai-btn ai-btn-ghost" id="ai-modal-close" type="button" hidden>Close</button>
+    </div>
+  </div>
+
+  <div class="ai-banner" id="ai-banner" role="status" hidden>
+    <span class="ai-spinner" aria-hidden="true"></span>
+    <span id="ai-banner-text">Setting up extra tools for this skill (one-time download)...</span>
+  </div>
+
+  <div class="ai-sheet-mask" id="ai-skill-mask" hidden></div>
+  <div class="ai-sheet" id="ai-skills-sheet" role="dialog" aria-modal="true" aria-label="AI Skills &amp; Tools" hidden>
+    <h2 class="ai-sheet-title">AI Skills &amp; Tools</h2>
+    <div class="ai-card ai-sheet-card">
+      <div class="ai-sheet-row">
+        <div class="ai-card-icon"><svg class="ico"><use href="#i-gear"/></svg></div>
+        <div class="ai-card-body">
+          <div class="ai-card-title">Web Search &amp; Browsing</div>
+          <div class="ai-card-sub">Lets your AI look up live info on the web.</div>
+        </div>
+      </div>
+      <button class="ai-btn ai-btn-green ai-btn-block" id="ai-sheet-add-web" type="button">Add Web Search</button>
+    </div>
+    <p class="ai-hint">More skills will show up here as they become available.</p>
+    <button class="ai-btn ai-btn-ghost ai-btn-block" id="ai-sheet-close" type="button">Close</button>
+  </div>
+
+  <button class="ai-fab" id="ai-home-fab" type="button" aria-label="Open your AI" hidden>AI</button>
+  <!-- ai-layer:end -->
+
   <script src="i18n.js" defer></script>
   <script src="main.js" defer></script>
+  <script src="engine.js" defer></script>
 </body>
 </html>
