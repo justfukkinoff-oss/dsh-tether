@@ -71,7 +71,8 @@ android {
     // 其余进 assets。没生成时目录不存在,gradle 照常构建,APK 里只是没有本地模式。
     sourceSets {
         getByName("main") {
-            jniLibs.srcDirs("../../../android-runtime/jniLibs")
+            // ../../../jniLibs holds the pinned proot helper (libproot.so) shipped with every arm64 build.
+            jniLibs.srcDirs("../../../android-runtime/jniLibs", "../../../jniLibs")
             assets.srcDirs("../../../android-runtime/assets")
         }
     }

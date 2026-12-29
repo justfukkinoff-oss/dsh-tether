@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "updated": "2026-12-29",
+  "mirrorBase": "https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1",
+  "pins": {
+    "debian": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
+    "node": "24.24.0",
+    "pnpm": "10.24.0",
+    "uv": "0.14.0",
+    "dsh": "0.4.0-rc.1",
+    "esbuild": "0.28.2",
+    "python": "3.12",
+    "proot": "v26.10.08-a179d3e"
+  },
+  "components": {
+    "node": {
+      "version": "24.24.0",
+      "upstream": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.gz",
+      "mirror": "https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1/node-v24.24.0-linux-arm64.tar.gz",
+      "sha256": "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8"
+    },
+    "pnpm": {
+      "version": "10.24.0",
+      "upstream": "https://registry.npmjs.org/pnpm/-/pnpm-10.24.0.tgz",
+      "tarballSha256": "196f4bd174ebcbd99786b33452f144cb2dc32ef4e7138ed44491e9d43d702d75",
+      "mirror": "https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1/pnpm-10.24.0.cjs",
+      "cjsSha256": "4e3d8d88291837fd0ba478239e99b059070b8972fa6aefa100a1aafb71383d5a",
+      "cjsBytes": 7514225,
+      "workerSha256": "c9e45e34f06c449061dd865bf8a9ed045a88b7f097729fd66ea7279b2652606b",
+      "workerBytes": 369969,
+      "workerMirror": "https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1/pnpm-10.24.0-worker.js"
+    },
+    "uv": {
+      "version": "0.14.0",
+      "upstream": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-unknown-linux-gnu.tar.gz",
+      "mirror": "https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1/uv-0.14.0-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
+    },
+    "proot": {
+      "version": "v26.10.08-a179d3e",
+      "source": "https://github.com/ahmed-alnassif/proot (Android NDK build of termux/proot)",
+      "upstream": "https://github.com/ahmed-alnassif/proot/releases/download/v26.10.08-a179d3e/proot-aarch64.zip",
+      "mirror": "https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1/proot-aarch64-v26.10.08-a179d3e.zip",
+      "sha256": "d621d71fb68bf07accbada37ffc4208cf4a963eed70916ee68f848cbd9555cc3",
+      "binarySha256": "db1777ae6e1cd67164360b7f4f22042de98406a1a1141453962521c134ff4a0a",
+      "binaryBytes": 284256,
+      "jniLib": "app/src-tauri/jniLibs/arm64-v8a/libproot.so"
+    },
+    "busybox": {
+      "version": "1.35.0-4+deb12u1+b1",
+      "upstream": "https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.35.0-4+deb12u1+b1_arm64.deb",
+      "debSha256": "732c9135564fc71337e0e05fb4da4d11e6c28c1834bce3e405e575afef2a52f5",
+      "binarySha256": "61781806ad3650b0b9d2b3fc6971e2bffdca967af1a95375abd0578bafff14fb"
+    },
+    "spikeFixture": {
+      "path": "scripts/spike/fixtures/stub-rootfs-arm64.tar.zst",
+      "sha256": "b8c56ee3a421184f4000aa7f88b4abb45cf72ebe327a93e2ad7f99c256e2a5c2",
+      "bytes": 879990
+    }
+  },
+  "rootfs": {
+    "name": "rootfs-arm64.tar.zst",
+    "urls": [
+      "https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-v1/rootfs-arm64.tar.zst"
+    ],
+    "sha512": "",
+    "bytes": 0,
+    "unpackedBytes": 184549376,
+    "minFreeBytes": 524288000,
+    "budgetMinBytes": 57671680,
+    "budgetMaxBytes": 62914560,
+    "status": "pending-build"
+  }
+}
