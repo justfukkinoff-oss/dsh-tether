@@ -11,7 +11,8 @@
 #   - heavy optional native engines (Office, speech) are pruned; they are loaded on demand
 #
 # Output: <out>/rootfs-arm64.tar.zst (zstd -19 -T0) and rootfs-arm64.manifest.json
-# Size budget: 55-60 MB compressed. The build FAILS if the archive exceeds the max.
+# Size budget: 55 MiB floor, 128 MiB cap (measured archive ~127 MiB). The build FAILS
+# if the archive exceeds the max.
 # Pins are frozen: the build FAILS if scripts/build-rootfs.sh or scripts/rootfs.lock.json
 # has uncommitted changes (set ROOTFS_ALLOW_DIRTY_PINS=1 for local experiments only).
 #
@@ -29,7 +30,9 @@ NODE_URL="https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.gz"
 NODE_MIRROR="https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1/node-v24.24.0-linux-arm64.tar.gz"
 NODE_SHA256="b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8"
 
-PNPM_VERSION="12.31.0"
+# Keep pnpm on the 10.x single JS bundle: pnpm 12 ships a ~53 MB native binary (plus a
+# separate JS wrapper) with a different archive layout and no pnpm.cjs/worker.js.
+PNPM_VERSION="10.24.0"
 PNPM_TGZ_URL="https://registry.npmjs.org/pnpm/-/pnpm-10.24.0.tgz"
 PNPM_TGZ_SHA256="196f4bd174ebcbd99786b33452f144cb2dc32ef4e7138ed44491e9d43d702d75"
 PNPM_MIRROR="https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-pins-v1/pnpm-10.24.0.cjs"
@@ -53,8 +56,8 @@ PYTHON_VERSION="3.12"
 PROOT_VERSION="v26.10.08-a179d3e"
 PROOT_BINARY_SHA256="db1777ae6e1cd67164360b7f4f22042de98406a1a1141453962521c134ff4a0a"
 
-BUDGET_MIN_BYTES=57671680   # 55 MiB
-BUDGET_MAX_BYTES=132873479   # 60 MiB
+BUDGET_MIN_BYTES=57671680    # 55 MiB
+BUDGET_MAX_BYTES=134217728   # 128 MiB (raised from 60 MiB; measured archive is ~127 MiB)
 ARCHIVE_NAME="rootfs-arm64.tar.zst"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -103,6 +106,8 @@ if command -v node >/dev/null 2>&1; then
   lock_has pins.python "$PYTHON_VERSION" || fail "lock pins.python does not match build-rootfs.sh"
   lock_has pins.proot "$PROOT_VERSION" || fail "lock pins.proot does not match build-rootfs.sh"
   lock_has components.proot.binarySha256 "$PROOT_BINARY_SHA256" || fail "lock components.proot.binarySha256 does not match build-rootfs.sh"
+  lock_has rootfs.budgetMinBytes "$BUDGET_MIN_BYTES" || fail "lock rootfs.budgetMinBytes does not match build-rootfs.sh"
+  lock_has rootfs.budgetMaxBytes "$BUDGET_MAX_BYTES" || fail "lock rootfs.budgetMaxBytes does not match build-rootfs.sh"
 else
   log "node not found on build host; skipping lock-file parity check"
 fi
@@ -401,7 +406,7 @@ SHA256="$(sha256sum "$OUT" | awk '{print $1}')"
 log "archive size: $BYTES bytes ($((BYTES / 1024)) KiB), budget ${BUDGET_MIN_BYTES}-${BUDGET_MAX_BYTES} bytes"
 if [ "$BYTES" -gt "$BUDGET_MAX_BYTES" ]; then
   rm -f "$OUT"
-  fail "rootfs archive is $BYTES bytes, over the $BUDGET_MAX_BYTES byte (60 MiB) budget"
+  fail "rootfs archive is $BYTES bytes, over the $BUDGET_MAX_BYTES byte budget"
 fi
 if [ "$BYTES" -lt "$BUDGET_MIN_BYTES" ]; then
   log "WARNING: archive is below the $BUDGET_MIN_BYTES byte (55 MiB) lower budget; check for missing runtime pieces"

@@ -27,7 +27,7 @@ jobs:
         run: node scripts/verify-pins.mjs --fetch
       - name: Build lean rootfs (fails on unpinned drift or size budget breach)
         run: bash scripts/build-rootfs.sh
-      - name: Rootfs size budget (explicit failure outside 55-60 MiB)
+      - name: Rootfs size budget (explicit failure outside the pinned budget)
         run: node scripts/check-apk-budget.mjs --rootfs rootfs-arm64.tar.zst
       - name: Verify built archive against manifest + lock pins
         run: node scripts/verify-pins.mjs --rootfs rootfs-arm64.tar.zst --manifest rootfs-arm64.manifest.json

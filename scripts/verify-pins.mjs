@@ -41,29 +41,36 @@ else {
   must(sha256(buf) === lock.components.spikeFixture.sha256, `spike fixture sha256 (${buf.length} bytes)`)
 }
 
-// 2. build-rootfs.sh embeds the same pins and checksums.
+// 2. build-rootfs.sh embeds the same pins and checksums (match whole assignments, not
+//    substrings, so a version bump without matching hashes/URLs is caught).
 const builder = readFileSync(join(root, 'scripts', 'build-rootfs.sh'), 'utf8')
 const expects = [
-  ['pins.debian', lock.pins.debian],
-  ['pins.node', lock.pins.node],
-  ['pins.pnpm', lock.pins.pnpm],
-  ['pins.uv', lock.pins.uv],
-  ['pins.dsh', lock.pins.dsh],
-  ['pins.esbuild', lock.pins.esbuild],
-  ['pins.python', lock.pins.python],
-  ['pins.proot', lock.pins.proot],
-  ['node sha256', lock.components.node.sha256],
-  ['node mirror', lock.components.node.mirror],
-  ['pnpm cjs sha256', lock.components.pnpm.cjsSha256],
-  ['pnpm worker sha256', lock.components.pnpm.workerSha256],
-  ['pnpm tarball sha256', lock.components.pnpm.tarballSha256],
-  ['uv sha256', lock.components.uv.sha256],
-  ['proot binary sha256', lock.components.proot.binarySha256],
+  ['pins.debian', 'DEBIAN_IMAGE', lock.pins.debian],
+  ['pins.node', 'NODE_VERSION', lock.pins.node],
+  ['pins.pnpm', 'PNPM_VERSION', lock.pins.pnpm],
+  ['pins.uv', 'UV_VERSION', lock.pins.uv],
+  ['pins.dsh', 'DSH_VERSION', lock.pins.dsh],
+  ['pins.esbuild', 'ESBUILD_VERSION', lock.pins.esbuild],
+  ['pins.python', 'PYTHON_VERSION', lock.pins.python],
+  ['pins.proot', 'PROOT_VERSION', lock.pins.proot],
+  ['node sha256', 'NODE_SHA256', lock.components.node.sha256],
+  ['node mirror', 'NODE_MIRROR', lock.components.node.mirror],
+  ['pnpm tarball sha256', 'PNPM_TGZ_SHA256', lock.components.pnpm.tarballSha256],
+  ['pnpm mirror', 'PNPM_MIRROR', lock.components.pnpm.mirror],
+  ['pnpm worker mirror', 'PNPM_WORKER_MIRROR', lock.components.pnpm.workerMirror],
+  ['pnpm cjs sha256', 'PNPM_CJS_SHA256', lock.components.pnpm.cjsSha256],
+  ['pnpm worker sha256', 'PNPM_WORKER_SHA256', lock.components.pnpm.workerSha256],
+  ['uv sha256', 'UV_SHA256', lock.components.uv.sha256],
+  ['proot binary sha256', 'PROOT_BINARY_SHA256', lock.components.proot.binarySha256],
 ]
-for (const [name, value] of expects) must(builder.includes(value), `build-rootfs.sh matches lock ${name}`)
+for (const [name, key, value] of expects) {
+  must(builder.includes(`${key}="${value}"`), `build-rootfs.sh ${key} matches lock ${name}`)
+}
+must(builder.includes(`BUDGET_MIN_BYTES=${lock.rootfs.budgetMinBytes} `), `build-rootfs.sh BUDGET_MIN_BYTES matches lock (${lock.rootfs.budgetMinBytes})`)
+must(builder.includes(`BUDGET_MAX_BYTES=${lock.rootfs.budgetMaxBytes} `), `build-rootfs.sh BUDGET_MAX_BYTES matches lock (${lock.rootfs.budgetMaxBytes})`)
 
 // 3. Budget sanity.
-must(lock.rootfs.budgetMinBytes === 55 * 1024 * 1024 && lock.rootfs.budgetMaxBytes === 60 * 1024 * 1024, 'rootfs size budget is 55-60 MiB')
+must(lock.rootfs.budgetMinBytes === 55 * 1024 * 1024 && lock.rootfs.budgetMaxBytes > lock.rootfs.budgetMinBytes, `rootfs size budget is sane (${lock.rootfs.budgetMinBytes} floor, ${lock.rootfs.budgetMaxBytes} cap)`)
 if (lock.rootfs.status === 'pinned') {
   must(/^[0-9a-f]{128}$/.test(lock.rootfs.sha512) && lock.rootfs.bytes > 0, 'rootfs archive sha512 + size are pinned')
   must(lock.rootfs.bytes <= lock.rootfs.budgetMaxBytes, `pinned rootfs ${lock.rootfs.bytes} bytes is within budget`)

@@ -1,7 +1,7 @@
 // Size-budget gate for CI (explicit failure):
 //
 //   node scripts/check-apk-budget.mjs --rootfs rootfs-arm64.tar.zst
-//       fails unless the compressed rootfs is inside the 55-60 MiB budget pinned in
+//       fails unless the compressed rootfs is inside the size budget pinned in
 //       scripts/rootfs.lock.json (same numbers scripts/build-rootfs.sh enforces)
 //
 //   node scripts/check-apk-budget.mjs --apk app-debug.apk [--baseline old.apk]

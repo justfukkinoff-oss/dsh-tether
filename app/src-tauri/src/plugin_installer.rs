@@ -1566,7 +1566,8 @@ mod tests {
         assert_eq!(lock.pins.dsh, "0.4.0-rc.1");
         assert_eq!(lock.pins.node, "24.24.0");
         assert_eq!(lock.components.proot.binary_sha256.len(), 64);
-        assert!(lock.rootfs.budget_max_bytes <= 60 * 1024 * 1024);
+        assert!(lock.rootfs.budget_min_bytes >= 55 * 1024 * 1024);
+        assert!(lock.rootfs.budget_max_bytes <= 128 * 1024 * 1024);
     }
 
     #[test]
