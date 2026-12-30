@@ -8,6 +8,8 @@
 //! exit codes first, string patterns as a fallback for third-party tools) into three plain
 //! English messages. Raw output goes to `<app data>/diagnostics/plugin-install.log` only.
 
+#[cfg(unix)]
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::Read;
@@ -598,8 +600,178 @@ impl<R: Read> Read for CountingReader<R> {
     }
 }
 
+/// Lexically normalize a tar entry path to a relative path inside the root.
+/// `Ok(None)` means the entry is `.` (nothing to create). Absolute paths and `..` are
+/// rejected, so no entry can escape the extraction directory.
+fn safe_entry_path(path: &Path) -> Result<Option<PathBuf>> {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(p) => out.push(p),
+            Component::CurDir => {}
+            Component::RootDir | Component::Prefix(_) | Component::ParentDir => {
+                bail!("the engine archive has a path outside the root")
+            }
+        }
+    }
+    Ok((!out.as_os_str().is_empty()).then_some(out))
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o777))
+}
+
+/// Extraction state for the Android-safe unpacker. Directory modes are applied only at
+/// the end (children first), and symlinks are tracked so no later entry can be written
+/// through one.
+#[cfg(unix)]
+struct ExtractState {
+    symlinks: HashSet<PathBuf>,
+    dir_modes: Vec<(PathBuf, u32)>,
+}
+
+#[cfg(unix)]
+impl ExtractState {
+    fn new() -> Self {
+        Self { symlinks: HashSet::new(), dir_modes: Vec::new() }
+    }
+
+    fn finish(mut self) -> Result<()> {
+        self.dir_modes.sort_by_key(|(p, _)| std::cmp::Reverse(p.components().count()));
+        for (dir, mode) in self.dir_modes {
+            set_mode(&dir, mode).with_context(|| format!("cannot set permissions on `{}`", dir.display()))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(unix))]
+struct ExtractState;
+
+#[cfg(not(unix))]
+impl ExtractState {
+    fn new() -> Self {
+        ExtractState
+    }
+
+    fn finish(self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Unpack one tar entry without relying on `Entry::unpack_in`: file times are never set
+/// (no `futimens`/`utimensat`), hard links fall back to a copy, and every failure names
+/// the entry and keeps the OS error text (so ENOSPC still maps to the storage message).
+/// This avoids the Android-only extraction failures the generic unpacker hits.
+#[cfg(unix)]
+fn unpack_entry<R: Read>(entry: &mut tar::Entry<'_, R>, into: &Path, state: &mut ExtractState) -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let raw = entry.path().context("the engine archive is damaged")?.into_owned();
+    let Some(rel) = safe_entry_path(&raw)? else { return Ok(()) };
+    for ancestor in rel.ancestors().skip(1) {
+        if !ancestor.as_os_str().is_empty() && state.symlinks.contains(ancestor) {
+            bail!("the engine archive has a path outside the root");
+        }
+    }
+    let dst = into.join(&rel);
+    let parent = dst
+        .parent()
+        .ok_or_else(|| anyhow!("the engine archive has a path outside the root"))?
+        .to_path_buf();
+    let kind = entry.header().entry_type();
+    let mode = entry.header().mode().unwrap_or(0o644) & 0o777;
+    let ensure_parent = || -> Result<()> {
+        std::fs::create_dir_all(&parent).with_context(|| format!("cannot unpack `{}`", raw.display()))
+    };
+    let clear_dst = || -> Result<()> {
+        match std::fs::remove_file(&dst) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e).with_context(|| format!("cannot unpack `{}`", raw.display())),
+        }
+    };
+    if kind.is_dir() {
+        std::fs::create_dir_all(&dst).with_context(|| format!("cannot unpack `{}`", raw.display()))?;
+        state.dir_modes.push((dst, mode));
+    } else if kind.is_symlink() {
+        let target = entry
+            .link_name()
+            .context("the engine archive is damaged")?
+            .ok_or_else(|| anyhow!("the engine archive is damaged"))?;
+        if target.as_os_str().is_empty() {
+            bail!("the engine archive is damaged");
+        }
+        ensure_parent()?;
+        clear_dst()?;
+        symlink(target.as_ref(), &dst).with_context(|| format!("cannot unpack `{}`", raw.display()))?;
+        state.symlinks.insert(rel);
+    } else if kind.is_hard_link() {
+        let target = entry
+            .link_name()
+            .context("the engine archive is damaged")?
+            .ok_or_else(|| anyhow!("the engine archive is damaged"))?;
+        let target_rel = safe_entry_path(&target)?
+            .ok_or_else(|| anyhow!("the engine archive is damaged"))?;
+        let src = into.join(&target_rel);
+        ensure_parent()?;
+        clear_dst()?;
+        if std::fs::hard_link(&src, &dst).is_err() {
+            // Some Android storage setups refuse hard links. Copy the target instead so
+            // a link entry never fails the whole extraction.
+            let meta = std::fs::symlink_metadata(&src)
+                .with_context(|| format!("cannot unpack `{}`", raw.display()))?;
+            if meta.file_type().is_symlink() {
+                let link_target = std::fs::read_link(&src)
+                    .with_context(|| format!("cannot unpack `{}`", raw.display()))?;
+                symlink(link_target, &dst)
+                    .with_context(|| format!("cannot unpack `{}`", raw.display()))?;
+                state.symlinks.insert(rel);
+            } else if meta.is_file() {
+                std::fs::copy(&src, &dst)
+                    .with_context(|| format!("cannot unpack `{}`", raw.display()))?;
+            } else {
+                bail!("cannot unpack `{}`: unsupported hard link target", raw.display());
+            }
+        }
+    } else if kind.is_pax_global_extensions()
+        || kind.is_pax_local_extensions()
+        || kind.is_gnu_longname()
+        || kind.is_gnu_longlink()
+        || kind.is_gnu_sparse()
+        || kind.is_fifo()
+        || kind.is_character_special()
+        || kind.is_block_special()
+    {
+        return Ok(());
+    } else {
+        // Regular file (also the fallback for unknown types, as tar specifies).
+        ensure_parent()?;
+        clear_dst()?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dst)
+            .with_context(|| format!("cannot unpack `{}`", raw.display()))?;
+        std::io::copy(entry, &mut file)
+            .with_context(|| format!("cannot unpack `{}`", raw.display()))?;
+        drop(file);
+        set_mode(&dst, mode).with_context(|| format!("cannot set permissions on `{}`", raw.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn unpack_entry<R: Read>(entry: &mut tar::Entry<'_, R>, into: &Path, _state: &mut ExtractState) -> Result<()> {
+    if !entry.unpack_in(into).context("cannot unpack the engine archive")? {
+        bail!("the engine archive has a path outside the root");
+    }
+    Ok(())
+}
+
 /// Decompress a tar.zst archive into `into`, reporting compressed progress 0..=100.
-/// Entries that escape `into` are rejected (`unpack_in` returns false).
 pub fn extract_tar_zst(archive: &Path, into: &Path, mut progress: impl FnMut(u8)) -> Result<()> {
     let file = std::fs::File::open(archive).context("cannot open the engine archive")?;
     let total = file.metadata().map(|m| m.len()).unwrap_or(0).max(1);
@@ -607,21 +779,35 @@ pub fn extract_tar_zst(archive: &Path, into: &Path, mut progress: impl FnMut(u8)
     let counting = CountingReader { inner: file, read: read.clone() };
     let decoder = zstd::stream::read::Decoder::new(counting).context("the engine archive is damaged")?;
     let mut tar = tar::Archive::new(decoder);
+    // File times are not needed inside the engine; skipping them avoids utimensat/futimens
+    // failures on locked-down Android builds and makes extraction faster.
+    tar.set_preserve_mtime(false);
     let entries = tar.entries().context("the engine archive is damaged")?;
     let mut last = 255u8;
+    let mut state = ExtractState::new();
     for entry in entries {
         let mut entry = entry.context("the engine archive is damaged")?;
-        if !entry.unpack_in(into).context("cannot unpack the engine archive")? {
-            bail!("the engine archive has a path outside the root");
-        }
+        unpack_entry(&mut entry, into, &mut state)?;
         let pct = (read.load(Ordering::Relaxed).saturating_mul(100) / total).min(100) as u8;
         if pct != last {
             last = pct;
             progress(pct);
         }
     }
+    state.finish()?;
     progress(100);
     Ok(())
+}
+
+/// Free space needed before extraction: the bundled archive, the unpacked tree, and 25%
+/// slack for filesystem block overhead (the archive is ~127 MiB, but it unpacks to
+/// ~702 MiB / ~791 MiB on disk). The old 500 MiB + archive check let extraction start
+/// and then die half-way with ENOSPC.
+fn required_extract_bytes(lock: &RootfsLock) -> u64 {
+    let unpacked = lock.rootfs.unpacked_bytes.max(lock.rootfs.bytes);
+    let extracted = unpacked.saturating_add(unpacked / 4);
+    let headroom = extracted.max(lock.rootfs.min_free_bytes).max(MIN_FREE_BYTES);
+    lock.rootfs.bytes.saturating_add(headroom)
 }
 
 // ---------------------------------------------------------------------------
@@ -647,16 +833,21 @@ fn ensure_rootfs_blocking(app: &AppHandle) -> Result<EnginePaths> {
     if lock.rootfs.bytes > lock.rootfs.budget_max_bytes {
         bail!("the pinned AI Engine archive exceeds the size budget");
     }
-    // Pre-flight storage check before unpacking: ~176 MB extracted plus headroom for
-    // Python and build tools later. Surface the friendly message up front.
-    let required = lock.rootfs.min_free_bytes.max(MIN_FREE_BYTES).saturating_add(lock.rootfs.bytes);
-    check_free_space(&paths.data, required)?;
+    // A killed earlier attempt can leave a partial tree or archive behind. Drop them
+    // before measuring free space, otherwise a retry can fail its own space check.
+    let archive = paths.engine.join(&lock.rootfs.name);
+    let part = paths.engine.join(format!("{}.part", lock.rootfs.name));
+    for leftover in [paths.engine.join("rootfs.extracting"), paths.engine.join("rootfs.old")] {
+        let _ = std::fs::remove_dir_all(&leftover);
+    }
+    let _ = std::fs::remove_file(&archive);
+    let _ = std::fs::remove_file(&part);
+    // Pre-flight storage check before unpacking: archive + extracted tree + slack.
+    // Surface the friendly storage message up front, never half-way through extraction.
+    check_free_space(&paths.data, required_extract_bytes(&lock))?;
 
     emit_friendly(app, "unpacking", UNPACK_TITLE, UNPACK_SUBTITLE, 2);
 
-    let archive = paths.engine.join(&lock.rootfs.name);
-    let part = paths.engine.join(format!("{}.part", lock.rootfs.name));
-    let _ = std::fs::remove_file(&part);
     // Self-contained APK: the rootfs archive ships inside the APK and is sha512-verified
     // as it is copied out. Only a build without the bundled archive falls back to download.
     let bundled = match paths.proot.parent().and_then(base_apk_next_to) {
@@ -1696,5 +1887,135 @@ mod tests {
         let text = std::fs::read_to_string(into.join("bin/hello")).unwrap();
         assert_eq!(text, "#!/bin/sh\necho ok\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn make_archive(dir: &Path, build: impl FnOnce(&mut tar::Builder<&mut Vec<u8>>)) -> std::path::PathBuf {
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            build(&mut builder);
+            builder.finish().unwrap();
+        }
+        let archive = dir.join("test.tar.zst");
+        let encoded = zstd::stream::encode_all(&tar_bytes[..], 3).unwrap();
+        std::fs::write(&archive, &encoded).unwrap();
+        archive
+    }
+
+    fn append(
+        builder: &mut tar::Builder<&mut Vec<u8>>,
+        path: &str,
+        kind: tar::EntryType,
+        mode: u32,
+        link: Option<&str>,
+        data: &[u8],
+    ) {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(kind);
+        header.set_size(data.len() as u64);
+        header.set_mode(mode);
+        header.set_mtime(0);
+        if let Some(target) = link {
+            header.set_link_name(target).unwrap();
+        }
+        header.set_cksum();
+        builder.append_data(&mut header, path, data).unwrap();
+    }
+
+    /// Real Android failure modes: hard links, symlinks, zero/garbage mtimes, read-only
+    /// directories that arrive before their children.
+    #[test]
+    fn extraction_handles_links_readonly_dirs_and_zero_mtimes() {
+        let dir = std::env::temp_dir().join(format!("dsh-tether-extract-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = make_archive(&dir, |b| {
+            append(b, "bin", tar::EntryType::Directory, 0o755, None, &[]);
+            append(b, "bin/tool", tar::EntryType::Regular, 0o755, None, b"#!/bin/sh\necho ok\n");
+            append(b, "bin/sh", tar::EntryType::Symlink, 0o777, Some("tool"), &[]);
+            append(b, "bin/alias", tar::EntryType::Link, 0o755, Some("bin/tool"), &[]);
+            append(b, "ro", tar::EntryType::Directory, 0o555, None, &[]);
+            append(b, "ro/data", tar::EntryType::Regular, 0o444, None, b"secret");
+        });
+        let into = dir.join("root");
+        std::fs::create_dir_all(&into).unwrap();
+        let mut last = 0u8;
+        extract_tar_zst(&archive, &into, |p| last = p).unwrap();
+        assert_eq!(last, 100);
+        assert_eq!(std::fs::read_to_string(into.join("bin/tool")).unwrap(), "#!/bin/sh\necho ok\n");
+        assert_eq!(std::fs::read_to_string(into.join("bin/alias")).unwrap(), "#!/bin/sh\necho ok\n");
+        assert_eq!(std::fs::read_link(into.join("bin/sh")).unwrap(), PathBuf::from("tool"));
+        assert_eq!(std::fs::read_to_string(into.join("ro/data")).unwrap(), "secret");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(into.join("bin/tool")).unwrap().permissions().mode();
+            assert_ne!(mode & 0o111, 0);
+            let mode = std::fs::metadata(into.join("ro")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o555);
+            let _ = std::fs::set_permissions(into.join("ro"), std::fs::Permissions::from_mode(0o755));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extraction_rejects_paths_outside_the_root() {
+        let dir = std::env::temp_dir().join(format!("dsh-tether-extract-escape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // tar::Builder refuses `..` paths, so write the header by hand.
+        let data = b"bad";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_mtime(0);
+        {
+            let name = b"../escape.txt";
+            header.as_old_mut().name[..name.len()].copy_from_slice(name);
+        }
+        header.set_cksum();
+        let mut tar_bytes = header.as_bytes().to_vec();
+        tar_bytes.extend_from_slice(data);
+        while tar_bytes.len() % 512 != 0 {
+            tar_bytes.push(0);
+        }
+        tar_bytes.extend_from_slice(&[0u8; 1024]);
+        let archive = dir.join("escape.tar.zst");
+        std::fs::write(&archive, zstd::stream::encode_all(&tar_bytes[..], 3).unwrap()).unwrap();
+        let into = dir.join("root");
+        std::fs::create_dir_all(&into).unwrap();
+        let err = extract_tar_zst(&archive, &into, |_| {}).unwrap_err();
+        assert!(format!("{err:#}").contains("outside the root"), "unexpected error: {err:#}");
+        assert!(!dir.join("escape.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extraction_rejects_writing_through_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("dsh-tether-extract-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = make_archive(&dir, |b| {
+            append(b, "link", tar::EntryType::Symlink, 0o777, Some("."), &[]);
+            append(b, "link/evil.txt", tar::EntryType::Regular, 0o644, None, b"bad");
+        });
+        let into = dir.join("root");
+        std::fs::create_dir_all(&into).unwrap();
+        let err = extract_tar_zst(&archive, &into, |_| {}).unwrap_err();
+        assert!(format!("{err:#}").contains("outside the root"), "unexpected error: {err:#}");
+        assert!(!into.join("evil.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_space_preflight_covers_archive_and_unpacked_tree() {
+        let mut lock = load_lock().expect("lock parses");
+        // The measured rootfs unpacks to 736,566,272 bytes of tar (~791 MiB on disk).
+        assert!(lock.rootfs.unpacked_bytes >= 600 * 1024 * 1024, "lock unpackedBytes is the old 176 MiB guess");
+        lock.rootfs.bytes = 132_899_047;
+        let need = required_extract_bytes(&lock);
+        assert!(need >= lock.rootfs.bytes.saturating_add(lock.rootfs.unpacked_bytes));
+        // The old 500 MiB + archive check let extraction start and run out of space half-way.
+        assert!(need >= 1000 * 1024 * 1024, "pre-flight need is only {need} bytes");
     }
 }
