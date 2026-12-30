@@ -60,6 +60,7 @@
   },
   "rootfs": {
     "name": "rootfs-arm64.tar.zst",
+    "bundleAsset": "assets/dsh-engine/rootfs-arm64.tar.zst",
     "urls": [
       "https://github.com/justfukkinoff-oss/dsh-tether/releases/download/rootfs-v1/rootfs-arm64.tar.zst"
     ],

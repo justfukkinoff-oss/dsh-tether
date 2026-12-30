@@ -40,8 +40,9 @@ jobs:
           if-no-files-found: error
 
   apk-debug-arm64:
-    name: android debug apk (arm64 + local runtime)
+    name: "android debug apk (self-contained arm64: bundled AI Engine rootfs + libproot.so)"
     runs-on: ubuntu-latest
+    needs: rootfs-build
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -70,18 +71,18 @@ jobs:
       - name: Install app dependencies
         run: pnpm install
         working-directory: app
-      - uses: actions/cache@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: app/src-tauri/android-runtime/cache
-          key: android-runtime-${{ hashFiles('package.json') }}
-      - name: Build bundled Android local runtime (arm64)
-        run: node scripts/build-android-runtime.mjs
+          name: rootfs-arm64
+          path: .
+      - name: Pin and bundle the AI Engine rootfs into the APK assets
+        run: node scripts/bundle-rootfs.mjs rootfs-arm64.tar.zst rootfs-arm64.manifest.json
       - name: Build arm64 debug APK
         run: pnpm exec tauri android build --debug --apk --split-per-abi --target aarch64
         working-directory: app
       - name: Show built APKs
         run: find app/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -ls
-      - name: APK engine payload budget (explicit failure; libproot.so must be in the APK)
+      - name: APK size budget (bundled rootfs + libproot.so present, within budget, no old runtime)
         run: |
           APK=$(find app/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | sort | head -n 1)
           test -n "$APK"
@@ -115,7 +116,7 @@ jobs:
           sleep 8
       - name: Phase 0 spike gate (exec libproot.so from nativeLibraryDir, sh -c 'echo ok', latency)
         run: node scripts/android-device.mjs spike
-      - name: Unpack AI Engine (requires the rootfs archive to be pinned in scripts/rootfs.lock.json and published)
+      - name: Unpack the bundled AI Engine in the app (sha512-verified from the APK assets)
         run: node scripts/android-device.mjs bootstrap
       - name: Phase 3 smoke tests (rootfs boot, node, pnpm, esbuild, python ssl, pip, pure-JS skill, native retry)
         run: node scripts/android-device.mjs smoke

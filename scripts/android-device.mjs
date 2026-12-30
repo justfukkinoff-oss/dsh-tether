@@ -4,7 +4,7 @@
 //   devices                 list attached devices
 //   launch | stop | ps | avc | logcat [n] | clear | size | shot [out.png] | tap x y | text ...
 //   eval '<js>'             evaluate JS in the app WebView (e.g. __TAURI__ calls)
-//   bootstrap               download + unpack the AI Engine in the app, print engine status
+//   bootstrap               unpack the AI Engine bundled in the APK (download fallback), print engine status
 //   spike [fixture]         Phase 0 gate: unpack stub rootfs, run sh -c 'echo ok' through
 //                           libproot.so from nativeLibraryDir, measure latency, save results
 //   smoke                   Phase 3 smoke tests through engine_smoke (rootfs, node, pnpm,

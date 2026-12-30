@@ -78,27 +78,27 @@ From then on the app connects by itself when you open it.
 
 ## Local mode: no machine needed (Android)
 
-Open the app → **This phone** at the bottom → **Start**. The first start unpacks the runtime first (about 9 seconds measured); after that the DSH interface appears in about 2 seconds. Enter an API key in Settings and start talking.
+Open the app and follow the welcome: the AI Engine unpacks from inside the APK on first start, then **Open Assistant** starts dsh on the phone. Enter an API key and start talking.
 
-- **Install and go**: no Termux, no terminal, no commands, no root. Node 24 and the full dependency tree of dsh `0.4.0-rc.1` ship inside the APK and unpack offline on first start; after that only model API calls need the network.
+- **Install and go**: no Termux, no terminal, no commands, no root, no first-run download. The arm64 APK is self-contained: it ships the whole AI Engine (Debian bookworm, Node 24, dsh `0.4.0-rc.1`, Python via `uv`, git, build tools on demand) inside the APK and unpacks offline on first start; after that only model API calls need the network.
 - **No pairing**: dsh is on this phone, there is no remote end. Sessions, settings and workspaces live only on the phone and are entirely separate from what you see when connected to a machine; switching back and forth touches neither.
 - **Stays up**: while running there is a persistent notification (a foreground service), so backgrounding or locking the screen does not get the process reclaimed. If the process is killed anyway, the next launch restarts it; sessions are already on disk.
 - **Versioned with the app**: the bundled dsh upgrades with the app; currently `0.4.0-rc.1`.
-- Only the `arm64` APK carries local mode; iOS forbids child processes, so the iOS build has no such entry.
-- The phone has no bash and no full coreutils, so shell-dependent tools are incomplete; chat and file read/write are unaffected.
+- Only the `arm64` APK carries the AI Engine; iOS forbids child processes, so the iOS build has no such entry.
+- The old Termux runtime is retired from the APK: one on-device runtime (the proot Debian AI Engine) keeps the package self-contained and avoids shipping two copies of Node and dsh.
 
 The Termux route still works if you prefer it: install dsh and this plugin inside Termux (it picks the `android-arm64` sidecar package automatically), then pair to it in remote mode — the phone is just another "machine". There is no guided setup for that path; it simply keeps working.
 
 ## AI Engine runtime (proot Debian, arm64)
 
-Alongside local mode, the arm64 app carries an **AI Engine**: a proot-launched Debian `bookworm-slim` environment that runs dsh with glibc, Python wheels, git and native builds. It is built and pinned separately from the APK to keep the download small.
+The arm64 app carries a **self-contained AI Engine**: a proot-launched Debian `bookworm-slim` environment that runs dsh with glibc, Python wheels, git and native builds.
 
-- **What ships in the APK**: only `libproot.so` (exec'd from the app's native library directory, never from app data) and the small installer. The rootfs archive is downloaded once and checked against a pinned SHA-512 before it is unpacked; a mismatch fails closed.
+- **What ships in the APK**: `libproot.so` (exec'd from the app's native library directory, never from app data) and the rootfs archive bundled as `assets/dsh-engine/rootfs-arm64.tar.zst`. On first start the archive is copied out, checked against its pinned SHA-512 (fail closed) and unpacked to app data: no first-run network download, no separate app. A build without the bundled archive can still fetch the same pinned archive from the release mirror.
 - **Rootfs**: built reproducibly by `scripts/build-rootfs.sh` (Docker `linux/arm64`, Node 24, pnpm 10 via standalone `pnpm.cjs`, dsh `0.4.0-rc.1`, esbuild, Astral `uv`; Python 3.12 is fetched lazily on first use via a shim; npm/npx/corepack, docs and locales are stripped; size budget 55 MiB floor / 128 MiB cap compressed, build fails outside it (the measured archive is ~127 MiB)). Pins and checksums live in `scripts/rootfs.lock.json`; `scripts/verify-pins.mjs` checks them offline and with `--fetch`, and `scripts/mirror-artifacts.sh` mirrors the artifacts as GitHub release assets.
 - **Self-healing skills**: installing a skill that needs a compiler detects the native-build failure, installs `build-essential` once and retries once. Users only ever see plain-English status and three plain-English errors; raw output goes to an internal diagnostic log behind Troubleshooting → Copy Diagnostic Log.
 - **Zero-jargon welcome**: first launch shows a 3-step welcome (unpacking → optional Web Search starter card → Open Assistant), then a calm home card with a green dot, "Add New Skills" and a Troubleshooting drawer. `scripts/check-ui-words.mjs` rejects technical vocabulary in the visible wording.
-- **Status (be accurate)**: the Phase 0 on-device gate has **not** been run yet (see [docs/phase0-gate-report.md](docs/phase0-gate-report.md)) and the rootfs archive is not pinned yet (`scripts/rootfs.lock.json` has `status: "pending-build"`, so the app fails closed with a friendly message until `node scripts/pin-rootfs.mjs rootfs-arm64.manifest.json` updates the lock and the archive is uploaded).
-- **Commands**: build the rootfs with `bash scripts/build-rootfs.sh`; on an attached arm64 device with a debug build run `node scripts/android-device.mjs spike` (Phase 0), `node scripts/android-device.mjs bootstrap`, then `node scripts/android-device.mjs smoke` (Phase 3: rootfs boot, `sh -c 'echo ok'`, `node -v`, `pnpm --version`, `esbuild --version`, Python `ssl`, a pure-Python pip install, a pure-JS skill install and a simulated native-build retry). CI runs the rootfs build, both size budgets and these device tests when `device_smoke` is enabled on a self-hosted Android runner.
+- **Status (be accurate)**: the Phase 0 on-device gate has **not** been run yet (see [docs/phase0-gate-report.md](docs/phase0-gate-report.md)). The committed lock keeps the release pin (`status: "pending-build"` until `node scripts/pin-rootfs.mjs rootfs-arm64.manifest.json` pins a published archive); CI builds pin the freshly built archive into the lock in the build workspace so the APK embeds its SHA-512 and verifies the bundled archive fail-closed.
+- **Commands**: build the rootfs with `bash scripts/build-rootfs.sh`, then `node scripts/bundle-rootfs.mjs rootfs-arm64.tar.zst rootfs-arm64.manifest.json` to pin it for the build and stage it into the APK assets; on an attached arm64 device with a debug build run `node scripts/android-device.mjs spike` (Phase 0), `node scripts/android-device.mjs bootstrap`, then `node scripts/android-device.mjs smoke` (Phase 3: rootfs boot, `sh -c 'echo ok'`, `node -v`, `pnpm --version`, `esbuild --version`, Python `ssl`, a pure-Python pip install, a pure-JS skill install and a simulated native-build retry). CI runs the rootfs build, both size budgets and these device tests when `device_smoke` is enabled on a self-hosted Android runner.
 
 ## Features
 
@@ -140,7 +140,7 @@ Alongside local mode, the arm64 app carries an **AI Engine**: a proot-launched D
 - The app connects when you open it and holds no background connection — Android's doze would not let it anyway.
 - The interface on the phone is DSH's own; the narrow-screen fit comes from minimal injected styles, so a dsh layout change may need a follow-up here.
 - English and Chinese: the app follows your phone's system language, terminal output follows the computer's, and the part injected into the dsh interface follows dsh's own language setting. There is no separate language switch.
-- Local mode exists only in the `arm64` build, never on iOS; the phone lacks bash and a full coreutils, so shell-dependent tools are incomplete. The `arm64` APK is about 100 MB because of the bundled runtime; the others are about 32 MB.
+- The AI Engine (self-contained proot Debian runtime) exists only in the `arm64` build, never on iOS. The `arm64` APK is larger because it carries the whole runtime inside the APK; the others are about 32 MB.
 - Verified against dsh **`0.1.0-rc.7`**, **`0.1.0-rc.8`**, **`0.1.2`** (alpha and rc.1), **`0.1.5-alpha.1`**, **`0.1.5-rc.2`**, **`0.1.6-alpha.2`**, **`0.1.7-rc.2`**, **`0.2.0-rc.2`**, **`0.2.1-alpha.1`**, **`0.2.1-alpha.2`**, **`0.2.1-rc.2`**, **`0.2.1-rc.3`**, **`0.2.1-rc.5`**, **`0.2.2-alpha.2`**, **`0.2.2-rc.1`**, **`0.2.2-rc.3`**, **`0.2.2-rc.5`**, **`0.2.3-alpha.2`**, **`0.2.3-alpha.3`**, **`0.2.3-alpha.4`**, **`0.3.0-alpha.1`**, **`0.3.0-rc.1`**, **`0.3.0-rc.2`**, **`0.3.0-rc.3`**, **`0.3.0-rc.4`**, **`0.3.0-rc.5`**, **`0.4.0-alpha.1`**, **`0.4.0-alpha.2`**, **`0.4.0-alpha.3`** and **`0.4.0-rc.1`**. dsh is in developer preview. Since 0.1.7, dsh has rejected plugins whose declared range excludes the installed version. That range may include builds beyond those tested here. The browser authentication dsh introduced in 0.1.2-alpha is handled entirely on the machine side; the phone app needs no update for it.
 
 ## What has been verified
@@ -198,7 +198,7 @@ A beta. Every release ships an unsigned IPA; sign it yourself with AltStore, Sid
 
 ### Can I use it with no computer at all?
 
-On Android, yes. The `arm64` APK bundles Node 24 and dsh `0.4.0-rc.1`; **This phone → Start** starts DSH on the phone itself, with no Termux, no commands and no root. That bundle is why the `arm64` APK is about 100 MB. The phone has no bash and no full coreutils, so shell-dependent tools are incomplete; chat and file read/write are unaffected.
+On Android, yes. The `arm64` APK is self-contained: it bundles the AI Engine (Debian bookworm with Node 24, dsh `0.4.0-rc.1`, Python, git and build tools on demand) inside the APK; follow the welcome and tap **Open Assistant** to start DSH on the phone itself, with no Termux, no commands, no root and no first-run download. That bundle is why the `arm64` APK is larger.
 
 ### Can I open it as a web page (H5) or a WeChat mini program instead of installing the app?
 

@@ -6,9 +6,12 @@
 //
 //   node scripts/check-apk-budget.mjs --apk app-debug.apk [--baseline old.apk]
 //       reads the APK zip directory (no external tools) and fails when the payload the
-//       AI Engine adds to the APK (libproot.so, any bundled engine archive, engine lib)
-//       is over the budget in scripts/size-budget.json. With --baseline it also fails when
-//       the whole APK grew more than maxDeltaOverBaselineBytes.
+//       AI Engine adds to the APK (libproot.so + the bundled rootfs archive under
+//       assets/dsh-engine/ + any engine lib) is over the budget in scripts/size-budget.json,
+//       when a required engine entry is missing (the APK must be self-contained), or when
+//       the retired Termux runtime (libnode.so / dsh-runtime.tar) is still shipped. With
+//       --baseline it also fails when the whole APK grew more than maxDeltaOverBaselineBytes.
+//       The budget is the rootfs cap (128 MiB) + 2 MiB for libproot.so and engine helpers.
 //
 // Both flags can be given together. Exit code 1 on any breach.
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -97,6 +100,21 @@ if (apk) {
     }
     if (payload > cfg.maxEnginePayloadBytes) {
       failures.push(`apk engine payload is ${fmt(payload)}, over the ${fmt(cfg.maxEnginePayloadBytes)} budget`)
+    }
+    for (const name of cfg.requiredEntries || []) {
+      if (!entries.some((e) => e.name === name)) failures.push(`apk is not self-contained: missing ${name}`)
+    }
+    for (const name of cfg.forbiddenEntries || []) {
+      if (entries.some((e) => e.name === name)) failures.push(`apk still ships the retired old runtime (${name}); one runtime only`)
+    }
+    if (lock.rootfs.bundleAsset) {
+      const bundled = entries.find((e) => e.name === lock.rootfs.bundleAsset)
+      if (bundled) {
+        checks.push(`bundled rootfs ${lock.rootfs.bundleAsset}: ${fmt(bundled.uncomp)} (${fmt(bundled.comp)} compressed in apk)`)
+        if (lock.rootfs.status === 'pinned' && bundled.uncomp !== lock.rootfs.bytes) {
+          failures.push(`bundled rootfs is ${bundled.uncomp} bytes but the pinned lock says ${lock.rootfs.bytes}`)
+        }
+      }
     }
     const baseline = opt('--baseline')
     if (baseline) {

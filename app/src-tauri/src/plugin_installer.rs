@@ -131,6 +131,9 @@ struct Component {
 #[serde(rename_all = "camelCase")]
 struct RootfsSpec {
     name: String,
+    /// APK asset path of the bundled rootfs archive (self-contained arm64 APK).
+    #[serde(default)]
+    bundle_asset: String,
     urls: Vec<String>,
     sha512: String,
     bytes: u64,
@@ -523,6 +526,48 @@ fn rootfs_ready(paths: &EnginePaths, lock: &RootfsLock) -> bool {
     marker.trim() == lock.rootfs.sha512 && paths.rootfs.join("usr/local/bin/node").is_file()
 }
 
+/// `<install dir>/base.apk`, derived from the native library directory
+/// (`<install dir>/lib/<abi>/`), the same layout `local.rs` uses.
+fn base_apk_next_to(native_lib_dir: &Path) -> Option<PathBuf> {
+    let apk = native_lib_dir.parent()?.parent()?.join("base.apk");
+    apk.is_file().then_some(apk)
+}
+
+/// Copy the bundled rootfs archive out of the APK to `dest` while hashing it, and verify
+/// the pinned sha512 before anything unpacks it (fail closed). Ok(false) means this build
+/// carries no bundled archive (the caller may fall back to the pinned download).
+fn copy_bundled_archive(apk: &Path, asset: &str, dest: &Path, expected_sha512: &str) -> Result<bool> {
+    use std::io::Write as _;
+    if asset.is_empty() || !apk.is_file() {
+        return Ok(false);
+    }
+    let file = std::fs::File::open(apk).context("cannot open the app package")?;
+    let mut zip = zip::ZipArchive::new(file).context("the app package is damaged")?;
+    let mut entry = match zip.by_name(asset) {
+        Ok(entry) => entry,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(false),
+        Err(e) => return Err(anyhow!("cannot read the bundled AI Engine: {e}")),
+    };
+    let mut out = std::fs::File::create(dest).context("cannot unpack the AI Engine archive")?;
+    let mut hasher = Sha512::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = entry.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        out.write_all(&buf[..n])?;
+    }
+    drop(out);
+    let got = to_hex(&hasher.finalize());
+    if !got.eq_ignore_ascii_case(expected_sha512) {
+        let _ = std::fs::remove_file(dest);
+        bail!("the AI Engine archive failed its integrity check");
+    }
+    Ok(true)
+}
+
 fn verify_proot(paths: &EnginePaths, lock: &RootfsLock) -> Result<()> {
     if !paths.proot.is_file() {
         bail!("the AI Engine helper is missing from this build");
@@ -596,14 +641,14 @@ fn ensure_rootfs_blocking(app: &AppHandle) -> Result<EnginePaths> {
     if rootfs_ready(&paths, &lock) {
         return Ok(paths);
     }
-    if lock.rootfs.sha512.len() != 128 || lock.rootfs.bytes == 0 || lock.rootfs.urls.is_empty() {
-        bail!("the AI Engine download is not pinned in this build");
+    if lock.rootfs.sha512.len() != 128 || lock.rootfs.bytes == 0 {
+        bail!("the AI Engine is not pinned in this build");
     }
     if lock.rootfs.bytes > lock.rootfs.budget_max_bytes {
         bail!("the pinned AI Engine archive exceeds the size budget");
     }
-    // Pre-flight storage check before downloading or extracting: ~176 MB extracted plus
-    // headroom for Python and build tools later. Surface the friendly message up front.
+    // Pre-flight storage check before unpacking: ~176 MB extracted plus headroom for
+    // Python and build tools later. Surface the friendly message up front.
     let required = lock.rootfs.min_free_bytes.max(MIN_FREE_BYTES).saturating_add(lock.rootfs.bytes);
     check_free_space(&paths.data, required)?;
 
@@ -612,12 +657,26 @@ fn ensure_rootfs_blocking(app: &AppHandle) -> Result<EnginePaths> {
     let archive = paths.engine.join(&lock.rootfs.name);
     let part = paths.engine.join(format!("{}.part", lock.rootfs.name));
     let _ = std::fs::remove_file(&part);
-    let dest = part.to_string_lossy().into_owned();
-    tauri_plugin_dshlocal::fetch_raw(app, &lock.rootfs.urls, &lock.rootfs.sha512, &dest)
-        .map_err(|e| anyhow!("network: {e}"))?;
-    if let Err(e) = verify_file_sha512(&part, &lock.rootfs.sha512) {
+    // Self-contained APK: the rootfs archive ships inside the APK and is sha512-verified
+    // as it is copied out. Only a build without the bundled archive falls back to download.
+    let bundled = match paths.proot.parent().and_then(base_apk_next_to) {
+        Some(apk) => copy_bundled_archive(&apk, &lock.rootfs.bundle_asset, &part, &lock.rootfs.sha512)?,
+        None => false,
+    };
+    if bundled {
+        emit_friendly(app, "unpacking", UNPACK_TITLE, UNPACK_SUBTITLE, 4);
+    } else {
         let _ = std::fs::remove_file(&part);
-        return Err(e);
+        if lock.rootfs.urls.is_empty() {
+            bail!("the AI Engine helper is missing from this build");
+        }
+        let dest = part.to_string_lossy().into_owned();
+        tauri_plugin_dshlocal::fetch_raw(app, &lock.rootfs.urls, &lock.rootfs.sha512, &dest)
+            .map_err(|e| anyhow!("network: {e}"))?;
+        if let Err(e) = verify_file_sha512(&part, &lock.rootfs.sha512) {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
     }
     std::fs::rename(&part, &archive)?;
     emit_friendly(app, "unpacking", UNPACK_TITLE, UNPACK_SUBTITLE, 5);
@@ -1568,6 +1627,44 @@ mod tests {
         assert_eq!(lock.components.proot.binary_sha256.len(), 64);
         assert!(lock.rootfs.budget_min_bytes >= 55 * 1024 * 1024);
         assert!(lock.rootfs.budget_max_bytes <= 128 * 1024 * 1024);
+        assert_eq!(lock.rootfs.bundle_asset, "assets/dsh-engine/rootfs-arm64.tar.zst");
+        assert!(lock.rootfs.bundle_asset.ends_with(&lock.rootfs.name));
+    }
+
+    #[test]
+    fn bundled_rootfs_archive_is_verified_fail_closed() {
+        use sha2::Digest as _;
+        use std::io::Write as _;
+        let dir = std::env::temp_dir().join(format!("dsh-tether-bundle-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let apk = dir.join("base.apk");
+        let bytes = b"rootfs-archive-bytes".to_vec();
+        let asset = "assets/dsh-engine/rootfs-arm64.tar.zst";
+        {
+            let file = std::fs::File::create(&apk).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("AndroidManifest.xml", opts).unwrap();
+            zip.write_all(b"manifest").unwrap();
+            zip.start_file(asset, opts).unwrap();
+            zip.write_all(&bytes).unwrap();
+            zip.finish().unwrap();
+        }
+        let expected = to_hex(&Sha512::digest(&bytes));
+        let out = dir.join("out.part");
+        assert!(copy_bundled_archive(&apk, asset, &out, &expected).unwrap());
+        assert_eq!(std::fs::read(&out).unwrap(), bytes);
+        // Wrong pin: fails closed and removes the partial copy.
+        let out2 = dir.join("out2.part");
+        let err = copy_bundled_archive(&apk, asset, &out2, &"0".repeat(128)).unwrap_err();
+        assert!(err.to_string().contains("integrity check"));
+        assert!(!out2.exists());
+        // No bundled archive in this APK: caller may fall back to the pinned download.
+        assert!(!copy_bundled_archive(&apk, "assets/dsh-engine/other.tar.zst", &dir.join("out3.part"), &expected).unwrap());
+        // No APK at all (desktop/unit host): caller may fall back to the pinned download.
+        assert!(!copy_bundled_archive(&dir.join("missing.apk"), asset, &dir.join("out4.part"), &expected).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

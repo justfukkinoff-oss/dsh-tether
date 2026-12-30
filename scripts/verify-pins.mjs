@@ -69,8 +69,10 @@ for (const [name, key, value] of expects) {
 must(builder.includes(`BUDGET_MIN_BYTES=${lock.rootfs.budgetMinBytes} `), `build-rootfs.sh BUDGET_MIN_BYTES matches lock (${lock.rootfs.budgetMinBytes})`)
 must(builder.includes(`BUDGET_MAX_BYTES=${lock.rootfs.budgetMaxBytes} `), `build-rootfs.sh BUDGET_MAX_BYTES matches lock (${lock.rootfs.budgetMaxBytes})`)
 
-// 3. Budget sanity.
+// 3. Budget sanity and the APK bundle asset path (self-contained APK).
 must(lock.rootfs.budgetMinBytes === 55 * 1024 * 1024 && lock.rootfs.budgetMaxBytes > lock.rootfs.budgetMinBytes, `rootfs size budget is sane (${lock.rootfs.budgetMinBytes} floor, ${lock.rootfs.budgetMaxBytes} cap)`)
+must(/^assets\/dsh-engine\/[A-Za-z0-9._-]+$/.test(String(lock.rootfs.bundleAsset || '')), `rootfs bundle asset path is valid (${lock.rootfs.bundleAsset})`)
+must(String(lock.rootfs.bundleAsset || '').endsWith('/' + lock.rootfs.name), `rootfs bundle asset carries ${lock.rootfs.name}`)
 if (lock.rootfs.status === 'pinned') {
   must(/^[0-9a-f]{128}$/.test(lock.rootfs.sha512) && lock.rootfs.bytes > 0, 'rootfs archive sha512 + size are pinned')
   must(lock.rootfs.bytes <= lock.rootfs.budgetMaxBytes, `pinned rootfs ${lock.rootfs.bytes} bytes is within budget`)

@@ -25,7 +25,7 @@ jobs:
       # 不编译,只有在 Linux runner 上跑过才算验证。
       - run: cargo test -p tether-core
       # AI Engine 安装器的单元测试:错误翻译、构建失败模式、锁文件校验、zstd 固件解包
-      - run: cargo test -p dsh-tether-app --lib plugin_installer::
+      - run: cargo test -p dsh-tether-app --lib 'plugin_installer::'
       - uses: actions/setup-node@v5
         with: { node-version: '22' }
       - name: 插件与前端语法自检
@@ -41,6 +41,7 @@ jobs:
           node --check scripts/pin-rootfs.mjs
           node --check scripts/check-apk-budget.mjs
           node --check scripts/check-ui-words.mjs
+          node --check scripts/bundle-rootfs.mjs
           node --check scripts/spike/make-fixture.mjs
           bash -n scripts/build-rootfs.sh
           bash -n scripts/mirror-artifacts.sh

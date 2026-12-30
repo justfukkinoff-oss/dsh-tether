@@ -66,14 +66,15 @@ android {
             )
         }
     }
-    // 本地模式的运行时由 scripts/build-android-runtime.mjs 生成到 ../../../android-runtime/(不入 git):
-    // node 可执行文件以 libnode.so 走 jniLibs(Android 10+ 只允许 exec APK 原生库目录里的文件),
-    // 其余进 assets。没生成时目录不存在,gradle 照常构建,APK 里只是没有本地模式。
+    // The APK is self-contained: ../../../jniLibs holds the pinned proot helper
+    // (libproot.so) and ../../../engine-assets holds dsh-engine/rootfs-arm64.tar.zst,
+    // staged by scripts/bundle-rootfs.mjs (not in git). Both ship in the APK; the old
+    // Termux runtime (libnode.so / dsh-runtime.tar) is no longer bundled - one on-device
+    // runtime only. When engine-assets is absent, gradle still builds (no engine data).
     sourceSets {
         getByName("main") {
-            // ../../../jniLibs holds the pinned proot helper (libproot.so) shipped with every arm64 build.
-            jniLibs.srcDirs("../../../android-runtime/jniLibs", "../../../jniLibs")
-            assets.srcDirs("../../../android-runtime/assets")
+            jniLibs.srcDirs("../../../jniLibs")
+            assets.srcDirs("../../../engine-assets")
         }
     }
     packaging {
